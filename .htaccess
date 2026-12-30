@@ -3,7 +3,12 @@
 # Do not rewrite /api requests to index.html from Apache.
 
 <IfModule mod_headers.c>
-  Header set Access-Control-Allow-Origin "*"
+  # No wildcard CORS here: server.cjs owns the origin allowlist.
+  Header set X-Content-Type-Options "nosniff"
+  Header set X-Frame-Options "SAMEORIGIN"
+  Header set Referrer-Policy "strict-origin-when-cross-origin"
+  Header set Permissions-Policy "microphone=(self), camera=(), geolocation=()"
+  Header set Strict-Transport-Security "max-age=31536000; includeSubDomains"
 
   <FilesMatch "\.(html|htm)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
