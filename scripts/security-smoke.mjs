@@ -112,6 +112,36 @@ try {
     throw new Error(`Rate limiting should be isolated by client IP behind the trusted proxy; received ${independentClient.status}.`);
   }
 
+  for (const exposed of ['/server.cjs', '/ai-router.cjs', '/package.json', '/scripts/security-smoke.mjs', '/src/main.jsx']) {
+    const response = await fetch(`${base}${exposed}`);
+    if (response.status !== 404) {
+      throw new Error(`Repository file ${exposed} must not be publicly served; received ${response.status}.`);
+    }
+  }
+
+  const unknownApi = await fetch(`${base}/api/does-not-exist`);
+  if (unknownApi.status !== 404 || !(unknownApi.headers.get('content-type') || '').includes('application/json')) {
+    throw new Error('Unknown API routes must return a JSON 404, not the SPA shell.');
+  }
+
+  const missingAsset = await fetch(`${base}/assets/does-not-exist.js`);
+  if (missingAsset.status !== 404) {
+    throw new Error(`Missing assets must return 404, received ${missingAsset.status}.`);
+  }
+
+  const robots = await fetch(`${base}/robots.txt`);
+  if (!robots.ok || !(await robots.text()).includes('Disallow: /api/')) {
+    throw new Error('robots.txt must be served and keep crawlers out of /api/.');
+  }
+
+  const spaRoute = await fetch(`${base}/some-student-route`);
+  if (!spaRoute.ok || !(spaRoute.headers.get('content-type') || '').includes('text/html')) {
+    throw new Error('Extensionless client routes must still receive the SPA shell.');
+  }
+  if (!(spaRoute.headers.get('strict-transport-security') || '').includes('max-age=31536000')) {
+    throw new Error('Missing Strict-Transport-Security header.');
+  }
+
   console.log('PASS: CORS, security headers, API privacy headers, safe parser errors, health exemption and per-client API rate limiting behave as expected.');
 } finally {
   stop();
