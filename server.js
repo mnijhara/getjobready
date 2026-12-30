@@ -169,6 +169,7 @@ app.use((req, res, next) => {
   res.setHeader("X-Frame-Options", "SAMEORIGIN");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("Permissions-Policy", "microphone=(self), camera=(), geolocation=()");
+  res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
   if (req.path.startsWith("/api/")) {
     res.setHeader("Cache-Control", "no-store, max-age=0");
     res.setHeader("Pragma", "no-cache");
@@ -640,9 +641,32 @@ app.use((err, req, res, next) => {
   console.error("request:", err?.message || "Unexpected request error");
   return res.status(500).json({ error: "Unexpected server error." });
 });
-app.use(express.static(root));
+app.use("/api", (req, res) => res.status(404).json({ error: "API route not found." }));
+var PUBLIC_FILES = /* @__PURE__ */ new Set([
+  "robots.txt",
+  "sitemap.xml",
+  "manifest.webmanifest",
+  "favicon.svg",
+  "favicon.png",
+  "favicon.ico",
+  "logo.svg",
+  "logo.png",
+  "og-image.jpg",
+  "og-image.png",
+  "share-card.png",
+  "share-card.svg",
+  "apple-touch-icon.png"
+]);
+app.use("/assets", express.static(path.join(root, "assets"), { dotfiles: "deny", index: false }));
+app.use((req, res, next) => {
+  if (req.method !== "GET" && req.method !== "HEAD") return next();
+  const name = req.path.replace(/^\//, "");
+  if (!PUBLIC_FILES.has(name)) return next();
+  return res.sendFile(path.join(root, name));
+});
 app.get("*", (req, res) => {
+  if (path.extname(req.path)) return res.status(404).type("text/plain").send("Not found.");
   const index = fs.existsSync(path.join(root, "index.html")) ? "index.html" : "index.src.html";
-  res.sendFile(path.join(root, index));
+  return res.sendFile(path.join(root, index));
 });
 app.listen(PORT, () => console.log(`GetJobReady listening on ${PORT}`));
