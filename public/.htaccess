@@ -1,7 +1,12 @@
 # Hostinger Apache configuration for SPA, Cache Control, and Social Crawler Access
 
 <IfModule mod_headers.c>
-  Header set Access-Control-Allow-Origin "*"
+  # No wildcard CORS here: server.cjs owns the origin allowlist.
+  Header set X-Content-Type-Options "nosniff"
+  Header set X-Frame-Options "SAMEORIGIN"
+  Header set Referrer-Policy "strict-origin-when-cross-origin"
+  Header set Permissions-Policy "microphone=(self), camera=(), geolocation=()"
+  Header set Strict-Transport-Security "max-age=31536000; includeSubDomains"
 
   # HTML files MUST NEVER be cached to prevent stale JS bundle hash 404s
   <FilesMatch "\.(html|htm)$">
