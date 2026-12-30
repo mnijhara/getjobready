@@ -13,7 +13,7 @@ app.disable('x-powered-by');
 // first hop so req.ip uses the real client address for per-student rate limiting.
 app.set('trust proxy', 1);
 app.use(cors({ origin: (origin, callback) => { if (!origin || !allowedOrigin || origin === allowedOrigin) return callback(null, true); return callback(null, false); }, methods: ['GET','POST','OPTIONS'], credentials: false }));
-app.use((req,res,next)=>{res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','SAMEORIGIN');res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('Permissions-Policy','microphone=(self), camera=(), geolocation=()');if(req.path.startsWith('/api/')){res.setHeader('Cache-Control','no-store, max-age=0');res.setHeader('Pragma','no-cache');}next();});
+app.use((req,res,next)=>{res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','SAMEORIGIN');res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');res.setHeader('Permissions-Policy','microphone=(self), camera=(), geolocation=()');res.setHeader('Strict-Transport-Security','max-age=31536000; includeSubDomains');if(req.path.startsWith('/api/')){res.setHeader('Cache-Control','no-store, max-age=0');res.setHeader('Pragma','no-cache');}next();});
 app.use(express.json({ limit: '8mb' }));
 const rateBuckets = new Map();
 const RATE_WINDOW_MS = 60_000;
@@ -446,6 +446,30 @@ app.use((err, req, res, next) => {
   return res.status(500).json({ error: 'Unexpected server error.' });
 });
 
-app.use(express.static(root));
-app.get('*', (req,res) => { const index = fs.existsSync(path.join(root,'index.html')) ? 'index.html' : 'index.src.html'; res.sendFile(path.join(root,index)); });
+// Unknown API routes must fail as JSON, not fall through to the SPA shell.
+app.use('/api', (req, res) => res.status(404).json({ error: 'API route not found.' }));
+
+// Serve only the built frontend assets and named public files. The repository
+// root also contains server source, scripts, audit reports and node_modules;
+// none of that may be downloadable from the production origin.
+const PUBLIC_FILES = new Set([
+  'robots.txt', 'sitemap.xml', 'manifest.webmanifest',
+  'favicon.svg', 'favicon.png', 'favicon.ico',
+  'logo.svg', 'logo.png', 'og-image.jpg', 'og-image.png',
+  'share-card.png', 'share-card.svg', 'apple-touch-icon.png',
+]);
+app.use('/assets', express.static(path.join(root, 'assets'), { dotfiles: 'deny', index: false }));
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const name = req.path.replace(/^\//, '');
+  if (!PUBLIC_FILES.has(name)) return next();
+  return res.sendFile(path.join(root, name));
+});
+app.get('*', (req, res) => {
+  // A missing file (stale hashed bundle, typo'd asset) is a real 404.
+  // Returning index.html for it masks deploy skew and can loop reloads.
+  if (path.extname(req.path)) return res.status(404).type('text/plain').send('Not found.');
+  const index = fs.existsSync(path.join(root, 'index.html')) ? 'index.html' : 'index.src.html';
+  return res.sendFile(path.join(root, index));
+});
 app.listen(PORT, () => console.log(`GetJobReady listening on ${PORT}`));
