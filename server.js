@@ -176,7 +176,6 @@ app.use((req, res, next) => {
   }
   next();
 });
-app.use(express.json({ limit: "8mb" }));
 var rateBuckets = /* @__PURE__ */ new Map();
 var RATE_WINDOW_MS = 6e4;
 var RATE_LIMIT = 45;
@@ -200,9 +199,154 @@ app.use("/api", (req, res, next) => {
   bucket.count += 1;
   rateBuckets.set(key, bucket);
   cleanupRateBuckets(now);
-  if (bucket.count > RATE_LIMIT) return res.status(429).json({ error: "Too many requests. Please try again shortly." });
+  const resetSeconds = Math.min(RATE_WINDOW_MS / 1e3, Math.max(1, Math.ceil((bucket.start + RATE_WINDOW_MS - now) / 1e3)));
+  res.setHeader("RateLimit-Limit", String(RATE_LIMIT));
+  res.setHeader("RateLimit-Remaining", String(Math.max(0, RATE_LIMIT - bucket.count)));
+  res.setHeader("RateLimit-Reset", String(resetSeconds));
+  if (bucket.count > RATE_LIMIT) {
+    res.setHeader("Retry-After", String(resetSeconds));
+    return res.status(429).json({ error: `Too many requests. Please try again in ${resetSeconds} second${resetSeconds === 1 ? "" : "s"}.`, retryAfterSeconds: resetSeconds });
+  }
   next();
 });
+var uploadJson = express.json({ limit: "8mb" });
+var standardJson = express.json({ limit: "1mb" });
+var UPLOAD_ROUTES = /* @__PURE__ */ new Set(["/api/analyze-upload", "/api/extract-cv", "/api/interview-turn"]);
+app.use((req, res, next) => {
+  const normalized = req.path.toLowerCase().replace(/\/+$/, "") || "/";
+  if (normalized !== "/api" && !normalized.startsWith("/api/")) return next();
+  return (UPLOAD_ROUTES.has(normalized) ? uploadJson : standardJson)(req, res, next);
+});
+var str = (value, max = 1e5) => typeof value === "string" ? value.slice(0, max) : "";
+var base64Data = (value) => typeof value === "string" ? value : "";
+var CV_MIMES = ["application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
+var safeHistory = (history) => JSON.stringify(Array.isArray(history) ? history.slice(-6) : []).slice(0, 12e3);
+var cvBytesMatchMime = (data, mime) => {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length % 4 === 1) return false;
+  let buffer;
+  try {
+    buffer = Buffer.from(data, "base64");
+  } catch {
+    return false;
+  }
+  if (!buffer.length) return false;
+  if (mime === "application/pdf") return buffer.subarray(0, 1024).includes("%PDF-");
+  if (mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
+    return buffer.length > 4 && buffer[0] === 80 && buffer[1] === 75 && buffer[2] === 3 && buffer[3] === 4;
+  }
+  if (mime === "text/plain") {
+    if (buffer.includes(0) || buffer.subarray(0, 1024).includes("%PDF-")) return false;
+    if (buffer.length > 4 && buffer[0] === 80 && buffer[1] === 75) return false;
+    try {
+      new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    } catch {
+      return false;
+    }
+    return true;
+  }
+  return false;
+};
+var clampScore = (value, fallback = 0) => {
+  if (value === null || value === void 0 || value === "") return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : fallback;
+};
+var strList = (value, max, maxLen = 500) => (Array.isArray(value) ? value : []).filter((item) => typeof item === "string" && item.trim()).slice(0, max).map((item) => item.trim().slice(0, maxLen));
+var normalizeAnalysis = (data) => {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid AI analysis");
+  return {
+    score: clampScore(data.score),
+    headline: str(data.headline, 300),
+    summary: str(data.summary, 2e3),
+    highlights: strList(data.highlights, 4),
+    gaps: strList(data.gaps, 5),
+    cvImprovements: strList(data.cvImprovements, 5),
+    rewrittenBullets: strList(data.rewrittenBullets, 4, 1e3),
+    plan: strList(data.plan, 7),
+    interviewQuestions: strList(data.interviewQuestions, 5, 1e3)
+  };
+};
+var normalizeFeedback = (data) => {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid AI feedback");
+  return {
+    score: clampScore(data.score),
+    strengths: strList(data.strengths, 4),
+    improvements: strList(data.improvements, 4),
+    nextAction: str(data.nextAction, 1e3)
+  };
+};
+var isRecord = (data) => Boolean(data) && typeof data === "object" && !Array.isArray(data);
+var normalizeCoach = (data) => {
+  if (!isRecord(data)) throw new Error("Invalid AI coaching");
+  const out = { diagnosis: str(data.diagnosis, 2e3) };
+  if (Number.isFinite(Number(data.score)) && data.score !== null && data.score !== "") out.score = clampScore(data.score);
+  for (const [field, max] of [["workflows", 5], ["promptExamples", 5], ["guardrails", 5], ["actions", 5], ["sevenDayPlan", 7]]) {
+    const list = strList(data[field], max, 1e3);
+    if (list.length) out[field] = list;
+  }
+  for (const field of ["weeklyHabit", "reflectionQuestion", "nextAction"]) {
+    const value = str(data[field], 1e3).trim();
+    if (value) out[field] = value;
+  }
+  return out;
+};
+var normalizeDemo = (data) => {
+  if (!isRecord(data)) throw new Error("Invalid AI demo");
+  return {
+    title: str(data.title, 300),
+    tagline: str(data.tagline, 1e3),
+    users: str(data.users, 1e3),
+    impact: str(data.impact, 1e3),
+    pitch: strList(data.pitch, 4, 1e3),
+    // Generated prototype HTML is rendered only in the sandboxed iframe;
+    // cap its size so one reply cannot bloat the page/download.
+    html: str(data.html, 3e5)
+  };
+};
+var normalizeMentor = (data) => {
+  if (!isRecord(data)) throw new Error("Invalid AI mentor response");
+  const takeaways = strList(data.keyTakeaways, 3, 500);
+  return {
+    reply: str(data.reply, 8e3).trim() || "Here is how you can approach this with modern AI workflows.",
+    recommendedPrompt: str(data.recommendedPrompt, 4e3),
+    keyTakeaways: takeaways.length ? takeaways : ["Structure prompts with Context, Task, and Constraints.", "Always verify numbers and calculations independently."],
+    recommendedCourse: str(data.recommendedCourse, 500).trim() || "DeepLearning.AI: Generative AI for Everyone (Coursera)",
+    nextQuestion: str(data.nextQuestion, 1e3).trim() || "What specific project or document would you like to automate next?"
+  };
+};
+var normalizeRoleplay = (data) => {
+  if (!isRecord(data)) throw new Error("Invalid roleplay response");
+  const reply = (str(data.characterReply, 4e3) || str(data.reply, 4e3)).trim();
+  const resilienceScore = clampScore(data.resilienceScore ?? data.score, 80);
+  const diplomacyScore = clampScore(data.diplomacyScore, Math.min(100, resilienceScore + 4));
+  const whatWorked = str(data.whatWorked, 1e3).trim() || "Constructive communication.";
+  const whatToImprove = str(data.whatToImprove, 1e3).trim() || "Ensure a clear timeline is provided.";
+  const recommendedScript = (str(data.recommendedScript, 2e3) || str(data.executiveScript, 2e3)).trim();
+  const frameworkTip = (str(data.frameworkTip, 1e3) || str(data.reframingTip, 1e3)).trim();
+  return {
+    characterReply: reply,
+    reply,
+    resilienceScore,
+    diplomacyScore,
+    score: resilienceScore,
+    whatWorked,
+    whatToImprove,
+    recommendedScript,
+    executiveScript: recommendedScript,
+    frameworkTip,
+    reframingTip: frameworkTip,
+    done: Boolean(data.done),
+    coaching: {
+      score: resilienceScore,
+      resilienceScore,
+      diplomacyScore,
+      whatWorked,
+      whatToImprove,
+      executiveScript: recommendedScript,
+      reframingTip: frameworkTip
+    }
+  };
+};
 app.get("/api/health", (req, res) => res.json({ ok: true, service: "getjobready", ai: publicStatus() }));
 app.get("/api/ai-status", (req, res) => res.json(publicStatus()));
 var analysisPrompt = (cv, jd, career, mode = "specific") => mode === "general" ? `You are an expert campus recruiter and CV strategist. Analyse this student's CV WITHOUT assuming a specific job. Return ONLY valid JSON with exactly these keys: score (0-100), headline, summary, highlights (max 4), gaps (max 5), cvImprovements (max 5), rewrittenBullets (max 4; rewrite only when source evidence supports it and never invent facts), plan (exactly 7 actionable steps), interviewQuestions (exactly 5 general interview questions grounded in the CV). Questions must test the candidate's actual projects, experience, achievements, strengths, weaknesses, teamwork, ownership, problem solving and behavioural readiness. Do not invent employers, skills, achievements or a target role.
@@ -216,34 +360,39 @@ ${String(cv).slice(0, 4e4)}
 JOB DESCRIPTION:
 ${String(jd).slice(0, 3e4)}`;
 app.post("/api/analyze", async (req, res) => {
-  const { cv = "", jd = "", career = "job", mode = "specific" } = req.body || {};
+  const body = req.body || {};
+  const cv = str(body.cv, 4e4), jd = str(body.jd, 3e4), career = str(body.career, 40) || "job", mode = str(body.mode, 20) || "specific";
   if (!cv.trim() && !jd.trim()) return res.status(400).json({ error: "CV or job description is required." });
   try {
-    return res.json(await generate(analysisPrompt(cv, jd, career, mode)));
+    return res.json(normalizeAnalysis(await generate(analysisPrompt(cv, jd, career, mode))));
   } catch (error) {
     console.error("analyze:", error.message);
     return res.status(503).json({ error: "AI analysis is temporarily unavailable. Please retry in a moment." });
   }
 });
 app.post("/api/analyze-upload", async (req, res) => {
-  const { data = "", mime = "application/pdf", jd = "", career = "job", mode = "specific" } = req.body || {};
+  const body = req.body || {};
+  const data = base64Data(body.data), mime = body.mime === void 0 ? "application/pdf" : str(body.mime, 100), jd = str(body.jd, 3e4), career = str(body.career, 40) || "job", mode = str(body.mode, 20) || "specific";
   if (!data) return res.status(400).json({ error: "CV file data is required." });
   if (data.length > 7e6) return res.status(413).json({ error: "CV file is too large. Please keep it under 5 MB." });
-  const allowedMimes = ["application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
-  if (!allowedMimes.includes(mime)) return res.status(415).json({ error: "Unsupported CV file type." });
+  if (!CV_MIMES.includes(mime)) return res.status(415).json({ error: "Unsupported CV file type." });
+  if (!cvBytesMatchMime(data, mime)) return res.status(415).json({ error: "CV file content does not match its declared type." });
   try {
     const prompt = mode === "general" ? `You are an expert campus recruiter and CV strategist. Read the attached CV WITHOUT assuming a target job. Return ONLY valid JSON with exactly: score (0-100), headline, summary, highlights (max 4), gaps (max 5), cvImprovements (max 5), rewrittenBullets (max 4 without inventing facts), plan (exactly 7 actionable steps), interviewQuestions (exactly 5 general interview questions grounded in this CV). Questions must cover the candidate's actual projects, experience, achievements, teamwork, ownership, problem solving and behavioural readiness. Do not invent facts or assume a role.` : `You are an expert campus recruiter. Read the attached CV and analyse it against the target job description. Career mode: ${career}. Return ONLY valid JSON with exactly: score (0-100), headline, summary, highlights (max 4), gaps (max 5), cvImprovements (max 5), rewrittenBullets (max 4 without inventing facts), plan (exactly 7), interviewQuestions (exactly 5 role-specific questions). Target JD:
 ${String(jd).slice(0, 3e4)}`;
-    return res.json(await generate("", { parts: [{ text: prompt }, { inlineData: { mimeType: mime, data } }] }));
+    return res.json(normalizeAnalysis(await generate("", { parts: [{ text: prompt }, { inlineData: { mimeType: mime, data } }] })));
   } catch (error) {
     console.error("analyze-upload:", error.message);
     return res.status(503).json({ error: "AI analysis is temporarily unavailable. Please retry in a moment." });
   }
 });
 app.post("/api/extract-cv", async (req, res) => {
-  const { data = "", mime = "application/pdf" } = req.body || {};
+  const body = req.body || {};
+  const data = base64Data(body.data), mime = body.mime === void 0 ? "application/pdf" : str(body.mime, 100);
   if (!data) return res.status(400).json({ error: "CV file data is required." });
   if (data.length > 7e6) return res.status(413).json({ error: "CV file is too large. Please keep it under 5 MB." });
+  if (!CV_MIMES.includes(mime)) return res.status(415).json({ error: "Unsupported CV file type." });
+  if (!cvBytesMatchMime(data, mime)) return res.status(415).json({ error: "CV file content does not match its declared type." });
   if (mime === "application/pdf") {
     try {
       const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -289,8 +438,10 @@ app.post("/api/extract-cv", async (req, res) => {
   return res.status(422).json({ error: "Could not extract text from this document." });
 });
 app.post("/api/interview-feedback", async (req, res) => {
-  const { jd = "", answers = [], mode = "specific", cv = "" } = req.body || {};
-  const safeAnswers = Array.isArray(answers) ? answers.slice(-10).map((a) => ({ question: String(a.question || "").slice(0, 1e3), answer: String(a.answer || "").slice(0, 5e3) })) : [];
+  const body = req.body || {};
+  const jd = str(body.jd, 3e4), mode = str(body.mode, 20) || "specific", cv = str(body.cv, 4e4);
+  const safeAnswers = Array.isArray(body.answers) ? body.answers.slice(-10).map((a) => ({ question: str(a?.question, 1e3), answer: str(a?.answer, 5e3) })) : [];
+  if (!safeAnswers.some((a) => a.answer.trim())) return res.status(400).json({ error: "At least one answered interview question is required." });
   const context = mode === "general" ? `GENERAL CV INTERVIEW. Use the candidate CV as the preparation context:
 ${String(cv).slice(0, 4e4)}` : `ROLE-SPECIFIC CV + JD INTERVIEW. Use BOTH sources when evaluating evidence, relevance and fit.
 
@@ -300,20 +451,20 @@ ${String(cv).slice(0, 4e4)}
 TARGET JD:
 ${String(jd).slice(0, 3e4)}`;
   try {
-    return res.json(await generate(`You are a demanding but supportive campus interviewer. Evaluate these interview answers. Return ONLY valid JSON with exactly: score (0-100), strengths (max 4), improvements (max 4), nextAction. Assess clarity, structure, evidence, ownership, relevance, communication, confidence and business thinking.
+    return res.json(normalizeFeedback(await generate(`You are a demanding but supportive campus interviewer. Evaluate these interview answers. Return ONLY valid JSON with exactly: score (0-100), strengths (max 4), improvements (max 4), nextAction. Assess clarity, structure, evidence, ownership, relevance, communication, confidence and business thinking.
 
 ${context}
 
 ANSWERS:
-${JSON.stringify(safeAnswers)}`));
+${JSON.stringify(safeAnswers)}`)));
   } catch (error) {
     console.error("interview-feedback:", error.message);
     return res.status(503).json({ error: "Interview feedback is temporarily unavailable. Please retry in a moment." });
   }
 });
-function normalizeTechSpeech(str) {
-  if (!str || typeof str !== "string") return "";
-  let s = " " + str + " ";
+function normalizeTechSpeech(str2) {
+  if (!str2 || typeof str2 !== "string") return "";
+  let s = " " + str2 + " ";
   s = s.replace(/\b(?:are\s+you|and\s+you|i\s+use|i\s+used)?\s*(?:charged|charge|shard|chat|chart)\s*gpt\b/gi, "used ChatGPT");
   s = s.replace(/\b(?:i\s+use|i\s+used|use|used)?\s*ai\s+(?:delhi|delly|dele)\b/gi, "I used AI daily");
   s = s.replace(/\bai\s+(?:delhi|delly|dele)\b/gi, "AI daily");
@@ -342,7 +493,10 @@ function normalizeTechSpeech(str) {
   return s.replace(/\s+/g, " ").trim();
 }
 app.post("/api/interview-turn", async (req, res) => {
-  const { jd = "", cv = "", cvData = "", cvMime = "", mode = "specific", career = "job", question = "", answer = "", history = [], turn = 1, maxTurns = 7 } = req.body || {};
+  const body = req.body || {};
+  const jd = str(body.jd, 3e4), cv = str(body.cv, 4e4), mode = str(body.mode, 20) || "specific", career = str(body.career, 40) || "job", question = str(body.question, 1500), answer = str(body.answer, 7e3), history = body.history, turn = body.turn, maxTurns = body.maxTurns;
+  const cvMime = CV_MIMES.includes(body.cvMime) ? body.cvMime : "";
+  const cvData = cvMime && typeof body.cvData === "string" && body.cvData.length <= 7e6 && cvBytesMatchMime(body.cvData, cvMime) ? body.cvData : "";
   if (!question.trim() || !answer.trim()) return res.status(400).json({ error: "Question and answer are required." });
   const cleanAnswer = normalizeTechSpeech(answer);
   const safeTurn = Math.min(7, Math.max(1, Number(turn) || 1));
@@ -370,6 +524,17 @@ ${JSON.stringify(Array.isArray(history) ? history.slice(-8) : []).slice(0, 12e3)
     const data = await generate(prompt, { parts, maxOutputTokens: 2500 });
     if (!data || typeof data !== "object") throw new Error("Invalid interview turn");
     if (safeTurn >= safeMax) data.done = true;
+    data.done = Boolean(data.done);
+    data.nextQuestion = data.done ? "" : str(data.nextQuestion, 1e3);
+    const evaluation = data.evaluation && typeof data.evaluation === "object" ? data.evaluation : {};
+    data.evaluation = {
+      score: clampScore(evaluation.score),
+      strengths: strList(evaluation.strengths, 2),
+      improvement: str(evaluation.improvement, 1e3),
+      ...typeof evaluation.modelAnswer === "string" ? { modelAnswer: evaluation.modelAnswer.slice(0, 3e3) } : {},
+      ...typeof evaluation.notes === "string" ? { notes: evaluation.notes.slice(0, 2e3) } : {}
+    };
+    data.finalFeedback = data.done && data.finalFeedback && typeof data.finalFeedback === "object" ? normalizeFeedback(data.finalFeedback) : null;
     return res.json(data);
   } catch (error) {
     console.error("interview-turn:", error.message);
@@ -377,10 +542,12 @@ ${JSON.stringify(Array.isArray(history) ? history.slice(-8) : []).slice(0, 12e3)
   }
 });
 app.post("/api/coach", async (req, res) => {
-  const { module: module2 = "corporate", context = "", career = "job" } = req.body || {};
+  const body = req.body || {};
+  const module2 = str(body.module, 20) || "corporate", context = str(body.context, 12e3), career = str(body.career, 40) || "job";
+  if (!context.trim()) return res.status(400).json({ error: "Tell the coach a little about your goal or CV first." });
   const prompt = module2 === "ai" ? `Create a practical AI-at-work learning sprint for a student entering a ${career === "internship" ? "summer internship" : "corporate role"}. Focus on research, writing, analysis, meetings, automation, verification and responsible use. Return ONLY JSON with diagnosis, workflows (5), promptExamples (5), guardrails (5), sevenDayPlan (7). Context: ${String(context).slice(0, 12e3)}` : `Create a practical corporate-readiness micro-plan for a student entering a ${career === "internship" ? "summer internship" : "first full-time role"}. Focus on resilience, stress management, feedback, communication, priorities, boundaries and asking for help. Return ONLY JSON with score, diagnosis, actions (5), weeklyHabit, reflectionQuestion. Student context: ${String(context).slice(0, 12e3)}`;
   try {
-    return res.json(await generate(prompt));
+    return res.json(normalizeCoach(await generate(prompt)));
   } catch (error) {
     console.error("coach:", error.message);
     return res.status(503).json({ error: "AI coaching is temporarily unavailable. Please retry in a moment." });
@@ -388,23 +555,23 @@ app.post("/api/coach", async (req, res) => {
 });
 app.post("/api/aimentor", async (req, res) => {
   const body = req.body || {};
-  const message = String(body.message || body.candidateMessage || body.userMessage || "").trim();
+  const message = str(body.message || body.candidateMessage || body.userMessage, 3e3).trim();
   const history = body.history || body.messages || [];
-  const career = body.career || "job";
-  const cv = body.cv || "";
-  const topic = body.topic || "general";
+  const career = str(body.career, 40) || "job";
+  const cv = str(body.cv, 4e3);
+  const topic = str(body.topic, 100) || "general";
   if (!message) return res.status(400).json({ error: "Message is required." });
   const prompt = `You are Alex Rivera, Principal AI Workflow Strategist & Enterprise AI Mentor at GetJobReady.
 Your mission is to guide a student or early-career candidate entering a ${career === "internship" ? "summer internship" : "corporate job"} on how to use generative AI (ChatGPT, Claude, Microsoft Copilot, Cursor) effectively and responsibly in their daily work, and how they can learn more.
 
 Candidate Context (CV/Profile):
-${cv ? String(cv).slice(0, 4e3) : "General student / early career candidate"}
+${cv || "General student / early career candidate"}
 
 Recent discussion history:
-${JSON.stringify(Array.isArray(history) ? history.slice(-6) : [])}
+${safeHistory(history)}
 
 The student just asked or said:
-"${String(message).slice(0, 3e3)}"
+"${message}"
 
 Respond with elite, practical, enterprise-grade mentorship.
 Return ONLY valid JSON with exactly these fields:
@@ -415,14 +582,7 @@ Return ONLY valid JSON with exactly these fields:
 - nextQuestion: (string) A proactive follow-up question to help them deepen their AI skills.`;
   try {
     const data = await generate(prompt, { maxOutputTokens: 2e3 });
-    if (!data || typeof data !== "object") throw new Error("Invalid AI mentor response");
-    return res.json({
-      reply: data.reply || "Here is how you can approach this with modern AI workflows.",
-      recommendedPrompt: data.recommendedPrompt || "",
-      keyTakeaways: Array.isArray(data.keyTakeaways) ? data.keyTakeaways : ["Structure prompts with Context, Task, and Constraints.", "Always verify numbers and calculations independently."],
-      recommendedCourse: data.recommendedCourse || "DeepLearning.AI: Generative AI for Everyone (Coursera)",
-      nextQuestion: data.nextQuestion || "What specific project or document would you like to automate next?"
-    });
+    return res.json(normalizeMentor(data));
   } catch (error) {
     console.error("aimentor:", error.message);
     const lower = message.toLowerCase();
@@ -487,11 +647,11 @@ Return ONLY valid JSON with exactly these fields:
 });
 app.post("/api/roleplay", async (req, res) => {
   const body = req.body || {};
-  const message = String(body.message || body.candidateMessage || "").trim();
-  const scenario = String(body.scenario || body.scenarioId || "criticism");
+  const message = str(body.message || body.candidateMessage, 3e3).trim();
+  const scenario = str(body.scenario || body.scenarioId, 50) || "criticism";
   const history = body.history || body.messages || [];
-  const career = body.career || "job";
-  const cv = body.cv || "";
+  const career = str(body.career, 40) || "job";
+  const cv = str(body.cv, 4e3);
   if (!message) return res.status(400).json({ error: "Message is required." });
   const scenarios = {
     criticism: {
@@ -533,10 +693,10 @@ You are roleplaying as: ${activeScenario.persona}.
 Scenario Context: ${activeScenario.context}
 
 Recent conversation history:
-${JSON.stringify(Array.isArray(history) ? history.slice(-6) : [])}
+${safeHistory(history)}
 
 The student just replied:
-"${String(message).slice(0, 3e3)}"
+"${message}"
 
 Respond in character as ${activeScenario.persona}, while evaluating their emotional resilience, composure, ownership, and diplomacy.
 Return ONLY valid JSON with exactly these fields:
@@ -550,34 +710,7 @@ Return ONLY valid JSON with exactly these fields:
 - done: (boolean) true if the situation reached an agreed resolution, false if another turn is needed.`;
   try {
     const data = await generate(prompt, { maxOutputTokens: 1800 });
-    if (!data || typeof data !== "object") throw new Error("Invalid roleplay response");
-    const reply = data.characterReply || data.reply || "";
-    const recScript = data.recommendedScript || data.executiveScript || "";
-    const frameTip = data.frameworkTip || data.reframingTip || "";
-    const rScore = Number(data.resilienceScore || data.score || 80);
-    const dScore = Number(data.diplomacyScore || Math.min(100, rScore + 4));
-    const coaching = {
-      score: rScore,
-      resilienceScore: rScore,
-      diplomacyScore: dScore,
-      whatWorked: data.whatWorked || "Constructive communication.",
-      whatToImprove: data.whatToImprove || "Ensure a clear timeline is provided.",
-      executiveScript: recScript,
-      reframingTip: frameTip
-    };
-    return res.json({
-      ...data,
-      characterReply: reply,
-      reply,
-      recommendedScript: recScript,
-      executiveScript: recScript,
-      frameworkTip: frameTip,
-      reframingTip: frameTip,
-      resilienceScore: rScore,
-      diplomacyScore: dScore,
-      score: rScore,
-      coaching
-    });
+    return res.json(normalizeRoleplay(data));
   } catch (error) {
     console.error("roleplay:", error.message);
     const isDefensive = /not my fault|you didn't|wasn't me|confused by your|blame/i.test(message);
@@ -613,10 +746,11 @@ Return ONLY valid JSON with exactly these fields:
   }
 });
 app.post("/api/demo", async (req, res) => {
-  const { company = "Target company", problem = "", idea = "" } = req.body || {};
+  const body = req.body || {};
+  const company = str(body.company, 500) || "Target company", problem = str(body.problem, 12e3), idea = str(body.idea, 5e3);
   if (!problem.trim()) return res.status(400).json({ error: "Describe the company problem first." });
   try {
-    return res.json(await generate(`You are a product strategist helping a student impress a corporate interviewer. Analyse the company problem and create a credible product concept. Return ONLY valid JSON with: title, tagline, users, impact, pitch (array of 4 bullets), html. The html must be a complete self-contained polished interactive HTML document, inline CSS only, responsive, no external assets. It must include an interactive "Simulate Workflow" button with an inline <script> that demonstrates an in-page animated workflow progression, updating DOM status, logs, or metrics visually when clicked (do NOT use alert()). Company: ${String(company).slice(0, 500)}. Problem: ${String(problem).slice(0, 12e3)}. Candidate idea: ${String(idea).slice(0, 5e3)}`));
+    return res.json(normalizeDemo(await generate(`You are a product strategist helping a student impress a corporate interviewer. Analyse the company problem and create a credible product concept. Return ONLY valid JSON with: title, tagline, users, impact, pitch (array of 4 bullets), html. The html must be a complete self-contained polished interactive HTML document, inline CSS only, responsive, no external assets. It must include an interactive "Simulate Workflow" button with an inline <script> that demonstrates an in-page animated workflow progression, updating DOM status, logs, or metrics visually when clicked (do NOT use alert()). Company: ${String(company).slice(0, 500)}. Problem: ${String(problem).slice(0, 12e3)}. Candidate idea: ${String(idea).slice(0, 5e3)}`)));
   } catch (error) {
     console.error("demo:", error.message);
     return res.status(503).json({ error: "AI prototype generation is temporarily unavailable. Please retry in a moment." });
@@ -655,18 +789,35 @@ var PUBLIC_FILES = /* @__PURE__ */ new Set([
   "og-image.png",
   "share-card.png",
   "share-card.svg",
-  "apple-touch-icon.png"
+  "apple-touch-icon.png",
+  "privacy.html",
+  "terms.html"
 ]);
-app.use("/assets", express.static(path.join(root, "assets"), { dotfiles: "deny", index: false }));
+app.get(["/privacy", "/terms"], (req, res) => res.redirect(301, `${req.path}.html`));
+var HASHED_ASSET = /-[A-Za-z0-9_-]{8}\.[^.]+$/;
+app.use("/assets", express.static(path.join(root, "assets"), {
+  dotfiles: "deny",
+  index: false,
+  setHeaders: (res, filePath) => {
+    res.setHeader("Cache-Control", HASHED_ASSET.test(path.basename(filePath)) ? "public, max-age=31536000, immutable" : "no-cache");
+  }
+}));
+var publicCacheControl = (name) => {
+  if (name.endsWith(".html")) return "no-cache";
+  if (name === "robots.txt" || name === "sitemap.xml" || name === "manifest.webmanifest") return "public, max-age=3600";
+  return "public, max-age=86400";
+};
 app.use((req, res, next) => {
   if (req.method !== "GET" && req.method !== "HEAD") return next();
   const name = req.path.replace(/^\//, "");
   if (!PUBLIC_FILES.has(name)) return next();
+  res.setHeader("Cache-Control", publicCacheControl(name));
   return res.sendFile(path.join(root, name));
 });
 app.get("*", (req, res) => {
   if (path.extname(req.path)) return res.status(404).type("text/plain").send("Not found.");
   const index = fs.existsSync(path.join(root, "index.html")) ? "index.html" : "index.src.html";
+  res.setHeader("Cache-Control", "no-cache");
   return res.sendFile(path.join(root, index));
 });
 app.listen(PORT, () => console.log(`GetJobReady listening on ${PORT}`));
