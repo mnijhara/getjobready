@@ -915,7 +915,7 @@ function App(){
 function Header({onHow,back,onHome}){return <header><div className="header-left">{back&&<button className="back"onClick={()=>{scrollToTop();back()}}>← Back</button>}</div><button className="brand"onClick={()=>{scrollToTop();if(onHome)onHome()}}style={{background:'none',border:'none',padding:0,cursor:onHome?'pointer':'default'}}><img src="/logo.svg" alt="GetJobReady Logo" style={{width:'42px',height:'42px',borderRadius:'14px',objectFit:'contain',display:'block'}} /><span>GetJobReady<span className="dot">.online</span></span></button>{onHow?<button className="ghost"onClick={onHow}><Sparkles size={15}/> How it works</button>:<div className="header-spacer"/>}</header>}
 
 
-function Home({career,setCareer,choosePrep,openModule,onLogin,onHome}){const[how,setHow]=useState(false),[showLogin,setShowLogin]=useState(false),[email,setEmail]=useState('');return <div className="app"><Header onHow={()=>setHow(true)} onHome={onHome}/><main className="hero"><div><span className="trust-badge"><Sparkles size={13}/> Trusted by students at IIMs, ISBs &amp; top B-schools</span></div><div className="eyebrow">{career==='internship'?'INTERNSHIP TRACK':'FULL-TIME TRACK'} · AI-POWERED CAREER READINESS</div><h1>Your degree got you here.<br/><em>Let's get you hired.</em></h1><p className="lead">{career==='internship'?'Build a strong campus story, sharpen your CV and practise with a real AI voice interviewer before the big day.':'Improve your CV for the exact role, then practise a hands-free AI interview that adapts to your answers.'}</p><div className="career-toggle"><button className={career==='internship'?'active':''}onClick={()=>setCareer('internship')}>☀️ Internship</button><button className={career==='job'?'active':''}onClick={()=>setCareer('job')}>💼 Full-time</button></div><button className="primary hero-btn"onClick={()=>setShowLogin(true)}>Enter Workspace <ArrowRight size={18}/></button><div className="hero-stats"><div className="stat"><span className="stat-num">4</span><span className="stat-label">Prep Steps</span></div><div className="stat"><span className="stat-num">100%</span><span className="stat-label">Voice-powered</span></div><div className="stat"><span className="stat-num">Free</span><span className="stat-label">No sign-up</span></div></div><div className="proof"><span><CheckCircle2 size={16}/> CV review before interview</span><span><CheckCircle2 size={16}/> Hands-free voice interview</span><span><CheckCircle2 size={16}/> Instant feedback &amp; transcript</span></div></main><div className="stage-divider"><h3 className="stage-title"><span className="stage-badge">Stage 1</span> Placement Interview Gauntlet</h3><span className="stage-desc">Calibrate CV, voice simulation &amp; final round pitch</span></div><section className="module-grid" style={{gridTemplateColumns:'repeat(3,1fr)',paddingBottom:'20px'}}>{modules.slice(0,3).map(m=><button className="module-card"key={m.id}onClick={()=>m.id==='resume'?setShowLogin(true):m.id==='interview'?setShowLogin(true):openModule(m.id)}><div className="module-top"><span className="module-icon"><m.icon size={21}/></span><span className="pill">{m.tag}</span></div><h3>{m.title}</h3><p>{m.text}</p><span className="card-link">{m.id==='interview'?'Start with your CV':'Open'} <ChevronRight size={16}/></span></button>)}</section><div className="stage-divider"><h3 className="stage-title"><span className="stage-badge">Stage 2</span> Day-1 Corporate Launchpad</h3><span className="stage-desc">Workplace habits, feedback resilience &amp; AI workflows</span></div><section className="module-grid" style={{gridTemplateColumns:'repeat(2,1fr)',maxWidth:'840px',paddingBottom:'48px'}}>{modules.slice(3,5).map(m=><button className="module-card"key={m.id}onClick={()=>openModule(m.id)}><div className="module-top"><span className="module-icon"><m.icon size={21}/></span><span className="pill">{m.tag}</span></div><h3>{m.title}</h3><p>{m.text}</p><span className="card-link">Open <ChevronRight size={16}/></span></button>)}</section><section className="roadmap"><div><span className="eyebrow">THE JOURNEY</span><h2>Prepare → practise → improve.</h2></div><div className="steps"><div><b>01</b><span>Prepare</span><small>CV review + editor</small></div><div><b>02</b><span>Practise</span><small>Hands-free voice</small></div><div><b>03</b><span>Improve</span><small>Transcript + feedback</small></div></div></section><footer>Built for students entering their first internship or corporate role.</footer>{how&&<div className="modal"onClick={e=>e.target===e.currentTarget&&setHow(false)}><div className="modal-card"><button className="modal-x"onClick={()=>setHow(false)}><X size={18}/></button><span className="eyebrow">HOW GETJOBREADY WORKS</span><h2>Prepare → practise → improve.</h2><div className="how-steps"><div><b>01</b><strong>Upload your CV</strong><span>Use General CV mode or add one specific JD.</span></div><div><b>02</b><strong>Improve before interviewing</strong><span>AI reviews your CV and gives you an editable version. If AI is temporarily unavailable, the CV studio still opens with a useful local review.</span></div><div><b>03</b><strong>Have a real voice interview</strong><span>AI asks the question aloud, then your answer is captured into the live transcript automatically.</span></div><div><b>04</b><strong>Get adaptive feedback</strong><span>Review your transcript, strengths and next actions.</span></div></div><button className="primary wide"onClick={()=>{setHow(false);setShowLogin(true)}}>Enter Workspace <ArrowRight size={18}/></button></div></div>}{showLogin&&<div className="modal"onClick={e=>e.target===e.currentTarget&&setShowLogin(false)}><div className="modal-card login-card"><button className="modal-x"onClick={()=>setShowLogin(false)}><X size={18}/></button><span className="eyebrow">ACCESS WORKSPACE</span><h2>Enter your email</h2><p>We'll save your CVs and interview history securely on your device.</p><input type="email"className="login-input"placeholder="student@university.edu"value={email}onChange={e=>setEmail(e.target.value)}onKeyDown={e=>e.key==='Enter'&&email.trim().length>0&&onLogin(email)}/><button className="primary wide"onClick={()=>{if(email.trim().length>0)onLogin(email);else alert('Please enter your email.')}}>Continue <ArrowRight size={18}/></button></div></div>}</div>}
+function Home({career,setCareer,choosePrep,openModule,onLogin,onHome}){const[how,setHow]=useState(false),[showLogin,setShowLogin]=useState(false),[email,setEmail]=useState('');return <div className="app"><Header onHow={()=>setHow(true)} onHome={onHome}/><main className="hero"><div><span className="trust-badge"><Sparkles size={13}/> AI CV review &amp; voice interview practice</span></div><div className="eyebrow">{career==='internship'?'INTERNSHIP TRACK':'FULL-TIME TRACK'} · AI-POWERED CAREER READINESS</div><h1>Your degree got you here.<br/><em>Let's get you hired.</em></h1><p className="lead">{career==='internship'?'Build a strong campus story, sharpen your CV and practise with a real AI voice interviewer before the big day.':'Improve your CV for the exact role, then practise a hands-free AI interview that adapts to your answers.'}</p><div className="career-toggle"><button className={career==='internship'?'active':''}onClick={()=>setCareer('internship')}>☀️ Internship</button><button className={career==='job'?'active':''}onClick={()=>setCareer('job')}>💼 Full-time</button></div><button className="primary hero-btn"onClick={()=>setShowLogin(true)}>Enter Workspace <ArrowRight size={18}/></button><div className="hero-stats"><div className="stat"><span className="stat-num">4</span><span className="stat-label">Prep Steps</span></div><div className="stat"><span className="stat-num">100%</span><span className="stat-label">Voice-powered</span></div><div className="stat"><span className="stat-num">Free</span><span className="stat-label">No payment needed</span></div></div><div className="proof"><span><CheckCircle2 size={16}/> CV review before interview</span><span><CheckCircle2 size={16}/> Hands-free voice interview</span><span><CheckCircle2 size={16}/> Instant feedback &amp; transcript</span></div></main><div className="stage-divider"><h3 className="stage-title"><span className="stage-badge">Stage 1</span> Placement Interview Gauntlet</h3><span className="stage-desc">Calibrate CV, voice simulation &amp; final round pitch</span></div><section className="module-grid" style={{gridTemplateColumns:'repeat(3,1fr)',paddingBottom:'20px'}}>{modules.slice(0,3).map(m=><button className="module-card"key={m.id}onClick={()=>m.id==='resume'?setShowLogin(true):m.id==='interview'?setShowLogin(true):openModule(m.id)}><div className="module-top"><span className="module-icon"><m.icon size={21}/></span><span className="pill">{m.tag}</span></div><h3>{m.title}</h3><p>{m.text}</p><span className="card-link">{m.id==='interview'?'Start with your CV':'Open'} <ChevronRight size={16}/></span></button>)}</section><div className="stage-divider"><h3 className="stage-title"><span className="stage-badge">Stage 2</span> Day-1 Corporate Launchpad</h3><span className="stage-desc">Workplace habits, feedback resilience &amp; AI workflows</span></div><section className="module-grid" style={{gridTemplateColumns:'repeat(2,1fr)',maxWidth:'840px',paddingBottom:'48px'}}>{modules.slice(3,5).map(m=><button className="module-card"key={m.id}onClick={()=>openModule(m.id)}><div className="module-top"><span className="module-icon"><m.icon size={21}/></span><span className="pill">{m.tag}</span></div><h3>{m.title}</h3><p>{m.text}</p><span className="card-link">Open <ChevronRight size={16}/></span></button>)}</section><section className="roadmap"><div><span className="eyebrow">THE JOURNEY</span><h2>Prepare → practise → improve.</h2></div><div className="steps"><div><b>01</b><span>Prepare</span><small>CV review + editor</small></div><div><b>02</b><span>Practise</span><small>Hands-free voice</small></div><div><b>03</b><span>Improve</span><small>Transcript + feedback</small></div></div></section><footer>Built for students entering their first internship or corporate role. · <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a></footer>{how&&<div className="modal"onClick={e=>e.target===e.currentTarget&&setHow(false)}><div className="modal-card"><button className="modal-x"onClick={()=>setHow(false)}><X size={18}/></button><span className="eyebrow">HOW GETJOBREADY WORKS</span><h2>Prepare → practise → improve.</h2><div className="how-steps"><div><b>01</b><strong>Upload your CV</strong><span>Use General CV mode or add one specific JD.</span></div><div><b>02</b><strong>Improve before interviewing</strong><span>AI reviews your CV and gives you an editable version. If AI is temporarily unavailable, the CV studio still opens with a useful local review.</span></div><div><b>03</b><strong>Have a real voice interview</strong><span>AI asks the question aloud, then your answer is captured into the live transcript automatically.</span></div><div><b>04</b><strong>Get adaptive feedback</strong><span>Review your transcript, strengths and next actions.</span></div></div><button className="primary wide"onClick={()=>{setHow(false);setShowLogin(true)}}>Enter Workspace <ArrowRight size={18}/></button></div></div>}{showLogin&&<div className="modal"onClick={e=>e.target===e.currentTarget&&setShowLogin(false)}><div className="modal-card login-card"><button className="modal-x"onClick={()=>setShowLogin(false)}><X size={18}/></button><span className="eyebrow">ACCESS WORKSPACE</span><h2>Enter your email</h2><p>We'll save your CVs and interview history securely on your device.</p><input type="email"className="login-input"placeholder="student@university.edu"value={email}onChange={e=>setEmail(e.target.value)}onKeyDown={e=>e.key==='Enter'&&email.trim().length>0&&onLogin(email)}/><button className="primary wide"onClick={()=>{if(email.trim().length>0)onLogin(email);else alert('Please enter your email.')}}>Continue <ArrowRight size={18}/></button></div></div>}</div>}
 
 function Workspace({title,subtitle,icon,back,onHome,children,compact}){
  useLayoutEffect(()=>{
@@ -1190,6 +1190,11 @@ function buildCV(parsed,checkedSuggestions){
  return p;
 }
 
+// Escape user/AI-supplied text before interpolating it into generated HTML
+// (CV preview/print document, fallback prototype). Without this, markup in a
+// CV could inject script into the same-origin print window.
+const escHtml=(v)=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+
 function renderExecutivePDF(p){
  const{name,title,contact,sections}=p;
 
@@ -1208,14 +1213,14 @@ function renderExecutivePDF(p){
 
  // Summary
  if(sections.summary.length){
-  body+=`<div class="section"><h2>E X E C U T I V E &nbsp; S U M M A R Y</h2><p class="summary-text">${sections.summary.join(' ')}</p></div>`;
+  body+=`<div class="section"><h2>E X E C U T I V E &nbsp; S U M M A R Y</h2><p class="summary-text">${escHtml(sections.summary.join(' '))}</p></div>`;
  }
 
  // Competencies
  if(compRows.length){
   body+=`<div class="section"><h2>C O R E &nbsp; C O M P E T E N C I E S</h2><table class="comp-table">`;
   compRows.forEach(row=>{
-   body+=`<tr>${row.map(c=>`<td>▪ ${c}</td>`).join('')}</tr>`;
+   body+=`<tr>${row.map(c=>`<td>▪ ${escHtml(c)}</td>`).join('')}</tr>`;
   });
   body+=`</table></div>`;
  }
@@ -1225,8 +1230,8 @@ function renderExecutivePDF(p){
   body+=`<div class="section"><h2>P R O F E S S I O N A L &nbsp; E X P E R I E N C E</h2>`;
   sections.experience.forEach(e=>{
    if(e.role||e.company||e.bullets?.length){
-    body+=`<div class="job-block"><div class="job-header">${e.role?`<span class="job-role">${e.role}</span>`:''}${e.company?`<span class="job-sep"> · </span><span class="job-company">${e.company}</span>`:''}${e.dates?`<span class="job-dates">${e.dates}</span>`:''}</div>`;
-    if(e.bullets?.length){body+=`<ul>${e.bullets.map(b=>`<li>${b}</li>`).join('')}</ul>`}
+    body+=`<div class="job-block"><div class="job-header">${e.role?`<span class="job-role">${escHtml(e.role)}</span>`:''}${e.company?`<span class="job-sep"> · </span><span class="job-company">${escHtml(e.company)}</span>`:''}${e.dates?`<span class="job-dates">${escHtml(e.dates)}</span>`:''}</div>`;
+    if(e.bullets?.length){body+=`<ul>${e.bullets.map(b=>`<li>${escHtml(b)}</li>`).join('')}</ul>`}
     body+=`</div>`;
    }
   });
@@ -1238,8 +1243,8 @@ function renderExecutivePDF(p){
   body+=`<div class="section"><h2>K E Y &nbsp; P R O J E C T S</h2>`;
   sections.projects.forEach(p=>{
    if(p.role||p.company||p.bullets?.length){
-    body+=`<div class="job-block"><div class="job-header">${p.role?`<span class="job-role">${p.role}</span>`:''}${p.company?`<span class="job-sep"> · </span><span class="job-company">${p.company}</span>`:''}${p.dates?`<span class="job-dates">${p.dates}</span>`:''}</div>`;
-    if(p.bullets?.length){body+=`<ul>${p.bullets.map(b=>`<li>${b}</li>`).join('')}</ul>`}
+    body+=`<div class="job-block"><div class="job-header">${p.role?`<span class="job-role">${escHtml(p.role)}</span>`:''}${p.company?`<span class="job-sep"> · </span><span class="job-company">${escHtml(p.company)}</span>`:''}${p.dates?`<span class="job-dates">${escHtml(p.dates)}</span>`:''}</div>`;
+    if(p.bullets?.length){body+=`<ul>${p.bullets.map(b=>`<li>${escHtml(b)}</li>`).join('')}</ul>`}
     body+=`</div>`;
    }
   });
@@ -1249,7 +1254,7 @@ function renderExecutivePDF(p){
  // Education
  if(sections.education?.length){
   body+=`<div class="section"><h2>E D U C A T I O N</h2>`;
-  sections.education.forEach(l=>{body+=`<p class="edu-line">${l}</p>`});
+  sections.education.forEach(l=>{body+=`<p class="edu-line">${escHtml(l)}</p>`});
   body+=`</div>`;
  }
 
@@ -1257,8 +1262,8 @@ function renderExecutivePDF(p){
  if(sections.achievements?.length){
   body+=`<div class="section"><h2>A C H I E V E M E N T S</h2>`;
   sections.achievements.forEach(a=>{
-   if(a.bullets?.length){body+=`<ul>${a.bullets.map(b=>`<li>${b}</li>`).join('')}</ul>`}
-   else if(a.role){body+=`<p class="edu-line">${a.role}</p>`}
+   if(a.bullets?.length){body+=`<ul>${a.bullets.map(b=>`<li>${escHtml(b)}</li>`).join('')}</ul>`}
+   else if(a.role){body+=`<p class="edu-line">${escHtml(a.role)}</p>`}
   });
   body+=`</div>`;
  }
@@ -1268,11 +1273,11 @@ function renderExecutivePDF(p){
   body+=`<div class="section"><h2>P O S I T I O N S &nbsp; O F &nbsp; R E S P O N S I B I L I T Y</h2>`;
   sections.leadership.forEach(l=>{
    if(l.role||l.company||l.bullets?.length){
-    body+=`<div class="job-block"><div class="job-header">${l.role?`<span class="job-role">${l.role}</span>`:''}${l.company?`<span class="job-sep"> · </span><span class="job-company">${l.company}</span>`:''}${l.dates?`<span class="job-dates">${l.dates}</span>`:''}</div>`;
-    if(l.bullets?.length){body+=`<ul>${l.bullets.map(b=>`<li>${b}</li>`).join('')}</ul>`}
+    body+=`<div class="job-block"><div class="job-header">${l.role?`<span class="job-role">${escHtml(l.role)}</span>`:''}${l.company?`<span class="job-sep"> · </span><span class="job-company">${escHtml(l.company)}</span>`:''}${l.dates?`<span class="job-dates">${escHtml(l.dates)}</span>`:''}</div>`;
+    if(l.bullets?.length){body+=`<ul>${l.bullets.map(b=>`<li>${escHtml(b)}</li>`).join('')}</ul>`}
     body+=`</div>`;
    }else if(l.role){
-    body+=`<p class="edu-line">${l.role}</p>`;
+    body+=`<p class="edu-line">${escHtml(l.role)}</p>`;
    }
   });
   body+=`</div>`;
@@ -1280,7 +1285,7 @@ function renderExecutivePDF(p){
 
  // Certifications
  if(sections.certifications.length){
-  body+=`<div class="section"><h2>C E R T I F I C A T I O N S</h2><ul>${sections.certifications.map(c=>`<li>${c}</li>`).join('')}</ul></div>`;
+  body+=`<div class="section"><h2>C E R T I F I C A T I O N S</h2><ul>${sections.certifications.map(c=>`<li>${escHtml(c)}</li>`).join('')}</ul></div>`;
  }
 
  const css=`
@@ -1319,13 +1324,13 @@ function renderExecutivePDF(p){
   p { font-size: 9.5px; color: #334155; }
  `;
 
- return `<html><head><meta charset="utf-8"><title>CV – ${name}</title><style>${css}</style></head><body>
+ return `<html><head><meta charset="utf-8"><title>CV – ${escHtml(name)}</title><style>${css}</style></head><body>
   <div class="cv-wrap">
    <div class="cv-banner">
-    <h1>${name}</h1>
-    ${title?`<div class="cv-title">${title}</div>`:''}
+    <h1>${escHtml(name)}</h1>
+    ${title?`<div class="cv-title">${escHtml(title)}</div>`:''}
    </div>
-   ${contact?`<div class="cv-contact">${contact.replace(/\|/g,'<span class="sep">|</span>')}</div>`:''}
+   ${contact?`<div class="cv-contact">${escHtml(contact).replace(/\|/g,'<span class="sep">|</span>')}</div>`:''}
    <div class="cv-body">${body}</div>
   </div>
  </body></html>`;
@@ -1641,7 +1646,7 @@ function CVStudio({result,initial,mode,jd,isMasterCV,onSave,onContinue,onGoHome,
     </div>
     {applied&&<div className="applied-badge"><CheckCircle2 size={14}/> {checked.size} improvement{checked.size!==1?'s':''} applied in preview below</div>}
     <div className="cv-preview-frame">
-     <iframe key={previewKey} srcDoc={previewHTML} title="CV Preview" sandbox="allow-same-origin" style={{border:'none',borderRadius:'0 0 10px 10px'}}/>
+     <iframe key={previewKey} srcDoc={previewHTML} title="CV Preview" sandbox="" style={{border:'none',borderRadius:'0 0 10px 10px'}}/>
     </div>
     {renderContinueCard(false)}
    </div>
@@ -3660,7 +3665,7 @@ function Module({id,career}){
       `The Workflow: An intelligent routing and automated verification engine that resolves requests in real time.`,
       `The Business Metric: Directly targets a 25-35% efficiency boost and measurable increase in NPS and retention.`
      ],
-     html:`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${comp} Prototype</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;padding:20px;background:#f8f9fc;color:#1e293b}header{display:flex;justify-content:space-between;align-items:center;padding-bottom:14px;border-bottom:2px solid #e2e8f0}.logo{font-size:18px;font-weight:800;color:#4f46e5}.badge{background:#e0e7ff;color:#4338ca;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700}.hero{margin:16px 0;padding:20px;background:#fff;border-radius:16px;border:1px solid #e2e8f0;box-shadow:0 4px 12px rgba(0,0,0,.03)}h1{font-size:20px;margin:0 0 6px}p{color:#64748b;font-size:13px;line-height:1.5;margin:0 0 14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}.card{background:#f1f5f9;padding:12px 14px;border-radius:12px;border:1px solid #e2e8f0;transition:all .3s}.card.active{background:#eef2ff;border-color:#6366f1;box-shadow:0 0 0 2px rgba(99,102,241,.15)}.card strong{display:block;font-size:13px;margin-bottom:4px;color:#1e293b}.card small{display:block;font-size:11px;color:#64748b;margin-top:6px}.btn{background:#4f46e5;color:#fff;border:none;padding:10px 18px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background .2s}.btn:hover{background:#4338ca}.btn:disabled{opacity:.7;cursor:not-allowed}.status-box{display:none;margin-top:16px;padding:14px;background:#f8fafc;border-radius:12px;border:1px solid #cbd5e1}.status-box.show{display:block;animation:fadeIn .3s}.log-line{font-size:12px;font-family:monospace;color:#334155;margin:4px 0;display:flex;align-items:center;gap:6px}.kpi-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;padding-top:12px;border-top:1px dashed #cbd5e1}.kpi{text-align:center}.kpi-val{font-size:16px;font-weight:800;color:#16a34a}.kpi-label{font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase}@keyframes fadeIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}</style></head><body><header><div class="logo">${comp} OpsPilot</div><span class="badge" id="statusBadge">Live Demo</span></header><div class="hero"><h1>Streamlined Resolution Engine</h1><p>Engineered to resolve: ${problem.slice(0,160)}</p><div class="grid"><div class="card" id="card1"><strong>Real-time Triage</strong>Automated intake and categorization of high-priority requests.<small id="c1-stat">Status: Standby</small></div><div class="card" id="card2"><strong>Predictive Escalation</strong>Routes complex edge-cases with SLA risk warnings.<small id="c2-stat">Status: Standby</small></div></div><button class="btn" id="simBtn" onclick="runSimulation()"><span id="btnIcon">⚡</span> <span id="btnText">Simulate Workflow</span></button><div class="status-box" id="statusBox"><div style="font-weight:700;font-size:12px;color:#1e293b;margin-bottom:8px">Live Workflow Execution Telemetry</div><div id="logContainer"></div><div class="kpi-row" id="kpiRow" style="display:none"><div class="kpi"><div class="kpi-val">82ms</div><div class="kpi-label">Triage Latency</div></div><div class="kpi"><div class="kpi-val">-85%</div><div class="kpi-label">Drop-off Rate</div></div><div class="kpi"><div class="kpi-val">99.8%</div><div class="kpi-label">SLA Compliance</div></div></div></div></div><script>function runSimulation(){var btn=document.getElementById('simBtn'),btnText=document.getElementById('btnText'),btnIcon=document.getElementById('btnIcon'),statusBox=document.getElementById('statusBox'),log=document.getElementById('logContainer'),kpi=document.getElementById('kpiRow'),c1=document.getElementById('card1'),c2=document.getElementById('card2'),s1=document.getElementById('c1-stat'),s2=document.getElementById('c2-stat'),badge=document.getElementById('statusBadge');btn.disabled=true;btnText.innerText='Simulating Workflow...';btnIcon.innerText='⏳';statusBox.className='status-box show';log.innerHTML='';kpi.style.display='none';badge.innerText='Simulating...';badge.style.background='#fef3c7';badge.style.color='#b45309';var steps=[{t:200,msg:'⚡ [0.2s] Ingested incoming trigger event across regional nodes.',fn:function(){c1.className='card active';s1.innerText='Status: Active · Processing intake';}},{t:600,msg:'📍 [0.6s] Real-time Triage: Pattern matched high-priority friction rule; auto-routing applied.',fn:function(){s1.innerText='Status: ✓ Completed (1,420 events categorized)';}},{t:1000,msg:'🛡️ [1.0s] Predictive Escalation: Auto-allocated mitigation buffer and partner incentives.',fn:function(){c2.className='card active';s2.innerText='Status: Active · Mitigation dispatched';}},{t:1400,msg:'✅ [1.4s] Workflow completed successfully. Zero SLA breaches recorded.',fn:function(){s2.innerText='Status: ✓ Resolved · Edge cases guarded';kpi.style.display='grid';btn.disabled=false;btnIcon.innerText='🔄';btnText.innerText='Re-simulate Workflow';badge.innerText='✓ Verified Live';badge.style.background='#dcfce7';badge.style.color='#15803d';}}];steps.forEach(function(s){setTimeout(function(){var d=document.createElement('div');d.className='log-line';d.innerText=s.msg;log.appendChild(d);if(s.fn)s.fn();},s.t);});}</script></body></html>`
+     html:`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escHtml(comp)} Prototype</title><style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;padding:20px;background:#f8f9fc;color:#1e293b}header{display:flex;justify-content:space-between;align-items:center;padding-bottom:14px;border-bottom:2px solid #e2e8f0}.logo{font-size:18px;font-weight:800;color:#4f46e5}.badge{background:#e0e7ff;color:#4338ca;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700}.hero{margin:16px 0;padding:20px;background:#fff;border-radius:16px;border:1px solid #e2e8f0;box-shadow:0 4px 12px rgba(0,0,0,.03)}h1{font-size:20px;margin:0 0 6px}p{color:#64748b;font-size:13px;line-height:1.5;margin:0 0 14px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}.card{background:#f1f5f9;padding:12px 14px;border-radius:12px;border:1px solid #e2e8f0;transition:all .3s}.card.active{background:#eef2ff;border-color:#6366f1;box-shadow:0 0 0 2px rgba(99,102,241,.15)}.card strong{display:block;font-size:13px;margin-bottom:4px;color:#1e293b}.card small{display:block;font-size:11px;color:#64748b;margin-top:6px}.btn{background:#4f46e5;color:#fff;border:none;padding:10px 18px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background .2s}.btn:hover{background:#4338ca}.btn:disabled{opacity:.7;cursor:not-allowed}.status-box{display:none;margin-top:16px;padding:14px;background:#f8fafc;border-radius:12px;border:1px solid #cbd5e1}.status-box.show{display:block;animation:fadeIn .3s}.log-line{font-size:12px;font-family:monospace;color:#334155;margin:4px 0;display:flex;align-items:center;gap:6px}.kpi-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px;padding-top:12px;border-top:1px dashed #cbd5e1}.kpi{text-align:center}.kpi-val{font-size:16px;font-weight:800;color:#16a34a}.kpi-label{font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase}@keyframes fadeIn{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}</style></head><body><header><div class="logo">${escHtml(comp)} OpsPilot</div><span class="badge" id="statusBadge">Live Demo</span></header><div class="hero"><h1>Streamlined Resolution Engine</h1><p>Engineered to resolve: ${escHtml(problem.slice(0,160))}</p><div class="grid"><div class="card" id="card1"><strong>Real-time Triage</strong>Automated intake and categorization of high-priority requests.<small id="c1-stat">Status: Standby</small></div><div class="card" id="card2"><strong>Predictive Escalation</strong>Routes complex edge-cases with SLA risk warnings.<small id="c2-stat">Status: Standby</small></div></div><button class="btn" id="simBtn" onclick="runSimulation()"><span id="btnIcon">⚡</span> <span id="btnText">Simulate Workflow</span></button><div class="status-box" id="statusBox"><div style="font-weight:700;font-size:12px;color:#1e293b;margin-bottom:8px">Live Workflow Execution Telemetry</div><div id="logContainer"></div><div class="kpi-row" id="kpiRow" style="display:none"><div class="kpi"><div class="kpi-val">82ms</div><div class="kpi-label">Triage Latency</div></div><div class="kpi"><div class="kpi-val">-85%</div><div class="kpi-label">Drop-off Rate</div></div><div class="kpi"><div class="kpi-val">99.8%</div><div class="kpi-label">SLA Compliance</div></div></div></div></div><script>function runSimulation(){var btn=document.getElementById('simBtn'),btnText=document.getElementById('btnText'),btnIcon=document.getElementById('btnIcon'),statusBox=document.getElementById('statusBox'),log=document.getElementById('logContainer'),kpi=document.getElementById('kpiRow'),c1=document.getElementById('card1'),c2=document.getElementById('card2'),s1=document.getElementById('c1-stat'),s2=document.getElementById('c2-stat'),badge=document.getElementById('statusBadge');btn.disabled=true;btnText.innerText='Simulating Workflow...';btnIcon.innerText='⏳';statusBox.className='status-box show';log.innerHTML='';kpi.style.display='none';badge.innerText='Simulating...';badge.style.background='#fef3c7';badge.style.color='#b45309';var steps=[{t:200,msg:'⚡ [0.2s] Ingested incoming trigger event across regional nodes.',fn:function(){c1.className='card active';s1.innerText='Status: Active · Processing intake';}},{t:600,msg:'📍 [0.6s] Real-time Triage: Pattern matched high-priority friction rule; auto-routing applied.',fn:function(){s1.innerText='Status: ✓ Completed (1,420 events categorized)';}},{t:1000,msg:'🛡️ [1.0s] Predictive Escalation: Auto-allocated mitigation buffer and partner incentives.',fn:function(){c2.className='card active';s2.innerText='Status: Active · Mitigation dispatched';}},{t:1400,msg:'✅ [1.4s] Workflow completed successfully. Zero SLA breaches recorded.',fn:function(){s2.innerText='Status: ✓ Resolved · Edge cases guarded';kpi.style.display='grid';btn.disabled=false;btnIcon.innerText='🔄';btnText.innerText='Re-simulate Workflow';badge.innerText='✓ Verified Live';badge.style.background='#dcfce7';badge.style.color='#15803d';}}];steps.forEach(function(s){setTimeout(function(){var d=document.createElement('div');d.className='log-line';d.innerText=s.msg;log.appendChild(d);if(s.fn)s.fn();},s.t);});}</script></body></html>`
     };
    }
    setData(d);
@@ -3672,9 +3677,14 @@ function Module({id,career}){
 
  const openHtmlInNewTab=(htmlContent)=>{
   try{
-   const blob=new Blob([htmlContent],{type:'text/html'});
+   // A blob: URL inherits this origin; opening AI-generated HTML directly
+   // would give its scripts same-origin access (localStorage/session).
+   // Wrap it in a sandboxed iframe so it runs in an opaque origin instead.
+   const srcdoc=String(htmlContent||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;');
+   const wrapper=`<!doctype html><html><head><meta charset="utf-8"><title>Prototype preview</title><style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style></head><body><iframe title="Prototype preview" sandbox="allow-scripts" srcdoc="${srcdoc}"></iframe></body></html>`;
+   const blob=new Blob([wrapper],{type:'text/html'});
    const url=URL.createObjectURL(blob);
-   window.open(url,'_blank');
+   window.open(url,'_blank','noopener');
   }catch(err){console.warn('Could not open tab:',err)}
  };
 
@@ -3770,7 +3780,7 @@ function Module({id,career}){
         </div>
        </div>
         <div style={{border:'1px solid #cbd5e1',borderRadius:'14px',overflow:'hidden',background:'#fff'}}>
-         <iframe title="Prototype Sandbox" srcDoc={data.html} style={{width:'100%',height:'460px',border:'none'}} sandbox="allow-scripts allow-modals allow-same-origin allow-forms"/>
+         <iframe title="Prototype Sandbox" srcDoc={data.html} style={{width:'100%',height:'460px',border:'none'}} sandbox="allow-scripts"/>
         </div>
       </div>
      )}
