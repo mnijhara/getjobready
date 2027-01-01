@@ -48,6 +48,30 @@ app.use((req, res, next) => {
 // objects or null where a string is expected; calling .trim()/.includes() on
 // those used to throw and surface as a 500. Coerce to '' so each route's own
 // validation returns its normal 400/415 instead.
+// Abort the upstream AI call when the student disconnects mid-request, so a
+// closed tab does not keep a generation (or its retries) running for nobody.
+const aiSignal = (res) => {
+  const controller = new AbortController();
+  res.on('close', () => { if (!res.writableEnded) controller.abort(); });
+  return controller.signal;
+};
+const clientGone = (error) => error?.code === 'AI_CLIENT_ABORTED';
+// When the AI proxy is cooling down or upstream asked us to wait
+// (Retry-After, RFC 9110 section 10.2.3), say exactly how long instead of a
+// vague "retry in a moment" that invites an immediate retry into the same
+// cooldown: 503 + Retry-After header + retryAfterSeconds, matching this
+// server's own 429 contract above. Returns true when it responded.
+const aiBusy = (res, error, message) => {
+  const seconds = Number(error?.retryAfterSeconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) return false;
+  const retryAfterSeconds = Math.min(300, Math.max(1, Math.ceil(seconds)));
+  res.setHeader('Retry-After', String(retryAfterSeconds));
+  res.status(503).json({
+    error: `${message} Please try again in ${retryAfterSeconds} second${retryAfterSeconds === 1 ? '' : 's'}.`,
+    retryAfterSeconds,
+  });
+  return true;
+};
 const str = (value, max = 100_000) => (typeof value === 'string' ? value.slice(0, max) : '');
 const base64Data = (value) => (typeof value === 'string' ? value : '');
 const CV_MIMES = ['application/pdf', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
@@ -208,8 +232,8 @@ app.post('/api/analyze', async (req, res) => {
   const body = req.body || {};
   const cv = str(body.cv, 40000), jd = str(body.jd, 30000), career = str(body.career, 40) || 'job', mode = str(body.mode, 20) || 'specific';
   if (!cv.trim() && !jd.trim()) return res.status(400).json({ error: 'CV or job description is required.' });
-  try { return res.json(normalizeAnalysis(await generate(analysisPrompt(cv, jd, career, mode)))); }
-  catch (error) { console.error('analyze:', error.message); return res.status(503).json({ error: 'AI analysis is temporarily unavailable. Please retry in a moment.' }); }
+  try { return res.json(normalizeAnalysis(await generate(analysisPrompt(cv, jd, career, mode), { signal: aiSignal(res) }))); }
+  catch (error) { if (clientGone(error)) return; console.error('analyze:', error.message); if (aiBusy(res, error, 'AI analysis is temporarily unavailable.')) return; return res.status(503).json({ error: 'AI analysis is temporarily unavailable. Please retry in a moment.' }); }
 });
 
 app.post('/api/analyze-upload', async (req, res) => {
@@ -223,8 +247,8 @@ app.post('/api/analyze-upload', async (req, res) => {
     const prompt = mode === 'general'
       ? `You are an expert campus recruiter and CV strategist. Read the attached CV WITHOUT assuming a target job. Return ONLY valid JSON with exactly: score (0-100), headline, summary, highlights (max 4), gaps (max 5), cvImprovements (max 5), rewrittenBullets (max 4 without inventing facts), plan (exactly 7 actionable steps), interviewQuestions (exactly 5 general interview questions grounded in this CV). Questions must cover the candidate's actual projects, experience, achievements, teamwork, ownership, problem solving and behavioural readiness. Do not invent facts or assume a role.`
       : `You are an expert campus recruiter. Read the attached CV and analyse it against the target job description. Career mode: ${career}. Return ONLY valid JSON with exactly: score (0-100), headline, summary, highlights (max 4), gaps (max 5), cvImprovements (max 5), rewrittenBullets (max 4 without inventing facts), plan (exactly 7), interviewQuestions (exactly 5 role-specific questions). Target JD:\n${String(jd).slice(0,30000)}`;
-    return res.json(normalizeAnalysis(await generate('', { parts: [{ text: prompt }, { inlineData: { mimeType: mime, data } }] })));
-  } catch (error) { console.error('analyze-upload:', error.message); return res.status(503).json({ error: 'AI analysis is temporarily unavailable. Please retry in a moment.' }); }
+    return res.json(normalizeAnalysis(await generate('', { parts: [{ text: prompt }, { inlineData: { mimeType: mime, data } }], signal: aiSignal(res) })));
+  } catch (error) { if (clientGone(error)) return; console.error('analyze-upload:', error.message); if (aiBusy(res, error, 'AI analysis is temporarily unavailable.')) return; return res.status(503).json({ error: 'AI analysis is temporarily unavailable. Please retry in a moment.' }); }
 });
 
 app.post('/api/extract-cv', async (req, res) => {
@@ -279,13 +303,13 @@ app.post('/api/extract-cv', async (req, res) => {
   // 3. Fallback: Multimodal Gemini AI document extraction
   try {
     const prompt = 'Extract all readable text from this uploaded CV document faithfully and completely. Keep sections and bullet points. Return ONLY the plain extracted text without commentary.';
-    const aiResult = await generate('', { parts: [{ text: prompt }, { inlineData: { mimeType: mime, data } }] });
+    const aiResult = await generate('', { parts: [{ text: prompt }, { inlineData: { mimeType: mime, data } }], signal: aiSignal(res) });
     const text = typeof aiResult === 'string' ? aiResult : (aiResult?.text || aiResult?.candidates?.[0]?.content?.parts?.[0]?.text || '');
     if (text && text.trim().length > 30) {
       return res.json({ text: text.trim() });
     }
   } catch (e) {
-    console.warn('Server-side AI extraction error:', e.message);
+    if (clientGone(e)) return; console.warn('Server-side AI extraction error:', e.message); if (aiBusy(res, e, 'AI document extraction is temporarily unavailable.')) return;
   }
 
   return res.status(422).json({ error: 'Could not extract text from this document.' });
@@ -301,8 +325,8 @@ app.post('/api/interview-feedback', async (req, res) => {
   const context = mode === 'general'
     ? `GENERAL CV INTERVIEW. Use the candidate CV as the preparation context:\n${String(cv).slice(0,40000)}`
     : `ROLE-SPECIFIC CV + JD INTERVIEW. Use BOTH sources when evaluating evidence, relevance and fit.\n\nCANDIDATE CV:\n${String(cv).slice(0,40000)}\n\nTARGET JD:\n${String(jd).slice(0,30000)}`;
-  try { return res.json(normalizeFeedback(await generate(`You are a demanding but supportive campus interviewer. Evaluate these interview answers. Return ONLY valid JSON with exactly: score (0-100), strengths (max 4), improvements (max 4), nextAction. Assess clarity, structure, evidence, ownership, relevance, communication, confidence and business thinking.\n\n${context}\n\nANSWERS:\n${JSON.stringify(safeAnswers)}`))); }
-  catch (error) { console.error('interview-feedback:', error.message); return res.status(503).json({ error: 'Interview feedback is temporarily unavailable. Please retry in a moment.' }); }
+  try { return res.json(normalizeFeedback(await generate(`You are a demanding but supportive campus interviewer. Evaluate these interview answers. Return ONLY valid JSON with exactly: score (0-100), strengths (max 4), improvements (max 4), nextAction. Assess clarity, structure, evidence, ownership, relevance, communication, confidence and business thinking.\n\n${context}\n\nANSWERS:\n${JSON.stringify(safeAnswers)}`, { signal: aiSignal(res) }))); }
+  catch (error) { if (clientGone(error)) return; console.error('interview-feedback:', error.message); if (aiBusy(res, error, 'Interview feedback is temporarily unavailable.')) return; return res.status(503).json({ error: 'Interview feedback is temporarily unavailable. Please retry in a moment.' }); }
 });
 
 function normalizeTechSpeech(str) {
@@ -352,7 +376,7 @@ app.post('/api/interview-turn', async (req, res) => {
   const prompt = `You are conducting a realistic campus-to-corporate voice interview for a ${career === 'internship' ? 'summer internship' : 'full-time role'}. This is a live conversation, not a questionnaire. Evaluate the candidate's latest spoken answer, decide whether to probe deeper or move to a new competency, and ask exactly ONE concise next question when continuing. Be natural and progressively harder. ${mode === 'general' ? 'For this general interview, base questions on the candidate CV and general interview readiness; do not assume a target role or invent facts.' : 'For this role-specific interview, every question must connect the CV evidence to the JD requirements, with role-specific follow-ups.'} Do not repeat questions. If the candidate gives a vague claim, ask for evidence; if they give a strong example, probe impact or learning. After ${safeMax} turns, end the interview. Return ONLY JSON with exactly: done (boolean), nextQuestion (string), evaluation (object with score 0-100, strengths array max 2, improvement string), finalFeedback (object or null). If done=true, nextQuestion must be empty and finalFeedback must contain score (0-100), strengths (max 4), improvements (max 4), nextAction. If done=false, finalFeedback must be null.\n\n${context}\n\nTURN ${safeTurn} OF ${safeMax}\nCURRENT QUESTION:\n${String(question).slice(0,1500)}\n\nCANDIDATE ANSWER:\n${String(cleanAnswer).slice(0,7000)}\n\nPREVIOUS TURNS:\n${JSON.stringify(Array.isArray(history)?history.slice(-8):[]).slice(0,12000)}`;
   try {
     const parts = cvData && cvMime ? [{ text: prompt }, { inlineData: { mimeType: cvMime, data: cvData } }] : [{ text: prompt }];
-    const data = await generate(prompt, { parts, maxOutputTokens: 2500 });
+    const data = await generate(prompt, { parts, maxOutputTokens: 2500, signal: aiSignal(res) });
     if (!data || typeof data !== 'object') throw new Error('Invalid interview turn');
     if (safeTurn >= safeMax) data.done = true;
     data.done = Boolean(data.done);
@@ -370,7 +394,9 @@ app.post('/api/interview-turn', async (req, res) => {
       : null;
     return res.json(data);
   } catch (error) {
+    if (clientGone(error)) return;
     console.error('interview-turn:', error.message);
+    if (aiBusy(res, error, 'The AI interviewer is temporarily unavailable. Your answer was not scored.')) return;
     return res.status(503).json({ error: 'The AI interviewer is temporarily unavailable. Your answer was not scored. Please retry this turn.' });
   }
 });
@@ -380,7 +406,7 @@ app.post('/api/coach', async (req, res) => {
   const module = str(body.module, 20) || 'corporate', context = str(body.context, 12000), career = str(body.career, 40) || 'job';
   if (!context.trim()) return res.status(400).json({ error: 'Tell the coach a little about your goal or CV first.' });
   const prompt = module === 'ai' ? `Create a practical AI-at-work learning sprint for a student entering a ${career === 'internship' ? 'summer internship' : 'corporate role'}. Focus on research, writing, analysis, meetings, automation, verification and responsible use. Return ONLY JSON with diagnosis, workflows (5), promptExamples (5), guardrails (5), sevenDayPlan (7). Context: ${String(context).slice(0,12000)}` : `Create a practical corporate-readiness micro-plan for a student entering a ${career === 'internship' ? 'summer internship' : 'first full-time role'}. Focus on resilience, stress management, feedback, communication, priorities, boundaries and asking for help. Return ONLY JSON with score, diagnosis, actions (5), weeklyHabit, reflectionQuestion. Student context: ${String(context).slice(0,12000)}`;
-  try { return res.json(normalizeCoach(await generate(prompt))); } catch (error) { console.error('coach:', error.message); return res.status(503).json({ error: 'AI coaching is temporarily unavailable. Please retry in a moment.' }); }
+  try { return res.json(normalizeCoach(await generate(prompt, { signal: aiSignal(res) }))); } catch (error) { if (clientGone(error)) return; console.error('coach:', error.message); if (aiBusy(res, error, 'AI coaching is temporarily unavailable.')) return; return res.status(503).json({ error: 'AI coaching is temporarily unavailable. Please retry in a moment.' }); }
 });
 
 app.post('/api/aimentor', async (req, res) => {
@@ -414,9 +440,10 @@ Return ONLY valid JSON with exactly these fields:
 - nextQuestion: (string) A proactive follow-up question to help them deepen their AI skills.`;
 
   try {
-    const data = await generate(prompt, { maxOutputTokens: 2000 });
+    const data = await generate(prompt, { maxOutputTokens: 2000, signal: aiSignal(res) });
     return res.json(normalizeMentor(data));
   } catch (error) {
+    if (clientGone(error)) return;
     console.error('aimentor:', error.message);
     const lower = message.toLowerCase();
     let reply = "Generative AI can 3x your productivity when applied to repetitive drafting, synthesis, and structured analysis. The key is never treating the model as an oracle, but rather as a brilliant junior analyst that requires clear context, precise constraints, and independent verification.";
@@ -548,9 +575,10 @@ Return ONLY valid JSON with exactly these fields:
 - done: (boolean) true if the situation reached an agreed resolution, false if another turn is needed.`;
 
   try {
-    const data = await generate(prompt, { maxOutputTokens: 1800 });
+    const data = await generate(prompt, { maxOutputTokens: 1800, signal: aiSignal(res) });
     return res.json(normalizeRoleplay(data));
   } catch (error) {
+    if (clientGone(error)) return;
     console.error('roleplay:', error.message);
     const isDefensive = /not my fault|you didn't|wasn't me|confused by your|blame/i.test(message);
     const acknowledges = /thank you|appreciate|ownership|fix|update|priority|by \d|pm|am/i.test(message);
@@ -592,8 +620,8 @@ app.post('/api/demo', async (req, res) => {
   const body = req.body || {};
   const company = str(body.company, 500) || 'Target company', problem = str(body.problem, 12000), idea = str(body.idea, 5000);
   if (!problem.trim()) return res.status(400).json({ error: 'Describe the company problem first.' });
-  try { return res.json(normalizeDemo(await generate(`You are a product strategist helping a student impress a corporate interviewer. Analyse the company problem and create a credible product concept. Return ONLY valid JSON with: title, tagline, users, impact, pitch (array of 4 bullets), html. The html must be a complete self-contained polished interactive HTML document, inline CSS only, responsive, no external assets. It must include an interactive "Simulate Workflow" button with an inline <script> that demonstrates an in-page animated workflow progression, updating DOM status, logs, or metrics visually when clicked (do NOT use alert()). Company: ${String(company).slice(0,500)}. Problem: ${String(problem).slice(0,12000)}. Candidate idea: ${String(idea).slice(0,5000)}`))); }
-  catch (error) { console.error('demo:', error.message); return res.status(503).json({ error: 'AI prototype generation is temporarily unavailable. Please retry in a moment.' }); }
+  try { return res.json(normalizeDemo(await generate(`You are a product strategist helping a student impress a corporate interviewer. Analyse the company problem and create a credible product concept. Return ONLY valid JSON with: title, tagline, users, impact, pitch (array of 4 bullets), html. The html must be a complete self-contained polished interactive HTML document, inline CSS only, responsive, no external assets. It must include an interactive "Simulate Workflow" button with an inline <script> that demonstrates an in-page animated workflow progression, updating DOM status, logs, or metrics visually when clicked (do NOT use alert()). Company: ${String(company).slice(0,500)}. Problem: ${String(problem).slice(0,12000)}. Candidate idea: ${String(idea).slice(0,5000)}`, { signal: aiSignal(res) }))); }
+  catch (error) { if (clientGone(error)) return; console.error('demo:', error.message); if (aiBusy(res, error, 'AI prototype generation is temporarily unavailable.')) return; return res.status(503).json({ error: 'AI prototype generation is temporarily unavailable. Please retry in a moment.' }); }
 });
 
 app.get(/^\/pdf\.worker(?:-[^/]+)?\.(?:mjs|js)$/, (req, res) => {
