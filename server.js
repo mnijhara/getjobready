@@ -41,6 +41,7 @@ var require_ai_router = __commonJS({
     function configured() {
       return Boolean(WORKER_URL);
     }
+    var cooldownRemainingSeconds = () => Math.max(0, Math.ceil((workerCooldownUntil - Date.now()) / 1e3));
     function publicStatus2() {
       const healthy = Date.now() >= workerCooldownUntil;
       return {
@@ -48,13 +49,15 @@ var require_ai_router = __commonJS({
         healthy: configured() && healthy,
         router: "Cloudflare AI proxy with automatic failover",
         requests: workerRequests,
-        lastRequestAt: lastWorkerUse || null
+        lastRequestAt: lastWorkerUse || null,
+        retryAfterSeconds: healthy ? 0 : cooldownRemainingSeconds()
       };
     }
-    function markFailure(status) {
+    function markFailure(status, retryAfterMs = null) {
       workerFailures += 1;
-      const seconds = status === 429 ? Math.min(90, 10 * workerFailures) : status === 401 || status === 403 ? 300 : 15;
-      workerCooldownUntil = Date.now() + seconds * 1e3;
+      const baseSeconds = status === 429 ? Math.min(90, 10 * workerFailures) : status === 401 || status === 403 ? 300 : 15;
+      const hintedSeconds = Number.isFinite(retryAfterMs) ? Math.min(300, Math.ceil(retryAfterMs / 1e3)) : 0;
+      workerCooldownUntil = Date.now() + Math.max(baseSeconds, hintedSeconds) * 1e3;
     }
     function markSuccess() {
       workerFailures = 0;
@@ -78,11 +81,67 @@ var require_ai_router = __commonJS({
       if (data?.result && typeof data.result === "object") return JSON.stringify(data.result);
       return "";
     }
-    var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    var REQUEST_TIMEOUT_MS = 25e3;
+    var sleep = (ms, signal) => new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(codedError("Client disconnected", "AI_CLIENT_ABORTED"));
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(codedError("Client disconnected", "AI_CLIENT_ABORTED"));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    var jitteredBackoffMs = (attempt, baseMs) => {
+      const ceiling = baseMs * 2 ** (attempt - 1);
+      return Math.round(ceiling / 2 + Math.random() * (ceiling / 2));
+    };
+    var parseRetryAfterMs = (header, now = Date.now()) => {
+      const value = String(header || "").trim();
+      if (!value) return null;
+      if (/^\d+$/.test(value)) return Number(value) * 1e3;
+      const at = Date.parse(value);
+      return Number.isFinite(at) ? Math.max(0, at - now) : null;
+    };
+    var clampEnvInt = (value, fallback, min, max) => {
+      const n = Number(value);
+      return Number.isFinite(n) && n > 0 ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
+    };
+    var REQUEST_TIMEOUT_MS = clampEnvInt(process.env.AI_REQUEST_TIMEOUT_MS, 25e3, 1e3, 12e4);
+    var MAX_RESPONSE_BYTES = clampEnvInt(process.env.AI_MAX_RESPONSE_BYTES, 2e6, 65536, 16e6);
+    var MAX_RETRY_WAIT_MS = clampEnvInt(process.env.AI_MAX_RETRY_WAIT_MS, 2e3, 100, 1e4);
+    var codedError = (message, code, extra = {}) => Object.assign(new Error(message), { code, ...extra });
+    async function readBodyCapped(response) {
+      if (!response.body) {
+        const text = await response.text();
+        if (Buffer.byteLength(text) > MAX_RESPONSE_BYTES) {
+          throw codedError("AI proxy response too large", "AI_RESPONSE_TOO_LARGE");
+        }
+        return text;
+      }
+      const reader = response.body.getReader();
+      const chunks = [];
+      let total = 0;
+      for (; ; ) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > MAX_RESPONSE_BYTES) {
+          await reader.cancel().catch(() => {
+          });
+          throw codedError("AI proxy response too large", "AI_RESPONSE_TOO_LARGE");
+        }
+        chunks.push(Buffer.from(value));
+      }
+      return Buffer.concat(chunks).toString("utf8");
+    }
     async function generate2(prompt, options = {}) {
       if (!configured()) throw Object.assign(new Error("AI_NOT_CONFIGURED"), { code: "AI_NOT_CONFIGURED" });
-      if (Date.now() < workerCooldownUntil) throw new Error("AI_PROXY_COOLDOWN");
+      if (options.signal?.aborted) throw codedError("Client disconnected", "AI_CLIENT_ABORTED");
+      if (Date.now() < workerCooldownUntil) {
+        throw codedError("AI_PROXY_COOLDOWN", "AI_PROXY_COOLDOWN", { retryAfterSeconds: cooldownRemainingSeconds() });
+      }
       const suppliedParts = options.parts || (prompt ? [{ text: prompt }] : []);
       const allParts = suppliedParts.length ? suppliedParts : [{ text: prompt || "" }];
       const model = options.model || DEFAULT_MODEL;
@@ -100,46 +159,76 @@ var require_ai_router = __commonJS({
       const maxAttempts = 3;
       for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+        let deadlineFired = false;
+        const timeout = setTimeout(() => {
+          deadlineFired = true;
+          controller.abort();
+        }, REQUEST_TIMEOUT_MS);
+        const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
         try {
           const response = await fetch(GENERATE_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body),
-            signal: controller.signal
+            signal
           });
-          clearTimeout(timeout);
+          const rawBody = await readBodyCapped(response);
           if (!response.ok) {
-            const errorBody = await response.text().catch(() => "");
             const retryable = response.status === 429 || response.status >= 500;
+            const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+            if (retryable && retryAfterMs !== null && retryAfterMs > MAX_RETRY_WAIT_MS) {
+              markFailure(response.status, retryAfterMs);
+              throw codedError(`AI proxy ${response.status}: retry after ${cooldownRemainingSeconds()}s`, "AI_UPSTREAM_RETRY_AFTER", {
+                status: response.status,
+                retryAfterSeconds: cooldownRemainingSeconds()
+              });
+            }
             if (retryable && attempt < maxAttempts) {
-              await sleep(response.status === 429 ? 250 * attempt : 150 * attempt);
+              const waitMs = retryAfterMs !== null ? retryAfterMs + Math.round(Math.random() * 250) : jitteredBackoffMs(attempt, response.status === 429 ? 500 : 300);
+              await sleep(waitMs, options.signal);
               continue;
             }
-            markFailure(response.status);
-            throw new Error(`AI proxy ${response.status}: ${errorBody.slice(0, 300)}`);
+            markFailure(response.status, retryAfterMs);
+            throw codedError(`AI proxy ${response.status}: ${rawBody.slice(0, 300)}`, "AI_PROXY_HTTP", {
+              status: response.status,
+              ...response.status === 429 || response.status === 503 ? { retryAfterSeconds: cooldownRemainingSeconds() } : {}
+            });
           }
-          const data = await response.json();
+          let data;
+          try {
+            data = JSON.parse(rawBody);
+          } catch {
+            throw codedError("AI proxy returned invalid JSON", "AI_INVALID_RESPONSE", { retryable: true });
+          }
           const text = extractText(data);
           if (!text) {
             if (data && typeof data === "object" && !Array.isArray(data)) {
               markSuccess();
               return options.json === false ? JSON.stringify(data) : data;
             }
-            throw new Error("AI proxy returned an empty response");
+            throw codedError("AI proxy returned an empty response", "AI_INVALID_RESPONSE", { retryable: true });
           }
           markSuccess();
           return options.json === false ? text : parseJson(text);
         } catch (error) {
-          clearTimeout(timeout);
-          const message = String(error.message || "");
-          const retryableNetwork = !message.startsWith("AI proxy ") && attempt < maxAttempts;
-          if (retryableNetwork) {
-            await sleep(150 * attempt);
+          if (options.signal?.aborted) throw codedError("Client disconnected", "AI_CLIENT_ABORTED");
+          if (deadlineFired) {
+            markFailure(500);
+            throw codedError("AI proxy request timed out", "AI_TIMEOUT");
+          }
+          if (error.code === "AI_PROXY_HTTP" || error.code === "AI_UPSTREAM_RETRY_AFTER") throw error;
+          if (error.code === "AI_RESPONSE_TOO_LARGE") {
+            markFailure(500);
+            throw error;
+          }
+          if (attempt < maxAttempts) {
+            await sleep(jitteredBackoffMs(attempt, 300), options.signal);
             continue;
           }
-          if (!message.startsWith("AI proxy ")) markFailure(500);
+          markFailure(500);
           throw error;
+        } finally {
+          clearTimeout(timeout);
         }
       }
       throw new Error("AI proxy request failed");
@@ -217,6 +306,25 @@ app.use((req, res, next) => {
   if (normalized !== "/api" && !normalized.startsWith("/api/")) return next();
   return (UPLOAD_ROUTES.has(normalized) ? uploadJson : standardJson)(req, res, next);
 });
+var aiSignal = (res) => {
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+  return controller.signal;
+};
+var clientGone = (error) => error?.code === "AI_CLIENT_ABORTED";
+var aiBusy = (res, error, message) => {
+  const seconds = Number(error?.retryAfterSeconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) return false;
+  const retryAfterSeconds = Math.min(300, Math.max(1, Math.ceil(seconds)));
+  res.setHeader("Retry-After", String(retryAfterSeconds));
+  res.status(503).json({
+    error: `${message} Please try again in ${retryAfterSeconds} second${retryAfterSeconds === 1 ? "" : "s"}.`,
+    retryAfterSeconds
+  });
+  return true;
+};
 var str = (value, max = 1e5) => typeof value === "string" ? value.slice(0, max) : "";
 var base64Data = (value) => typeof value === "string" ? value : "";
 var CV_MIMES = ["application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"];
@@ -364,9 +472,11 @@ app.post("/api/analyze", async (req, res) => {
   const cv = str(body.cv, 4e4), jd = str(body.jd, 3e4), career = str(body.career, 40) || "job", mode = str(body.mode, 20) || "specific";
   if (!cv.trim() && !jd.trim()) return res.status(400).json({ error: "CV or job description is required." });
   try {
-    return res.json(normalizeAnalysis(await generate(analysisPrompt(cv, jd, career, mode))));
+    return res.json(normalizeAnalysis(await generate(analysisPrompt(cv, jd, career, mode), { signal: aiSignal(res) })));
   } catch (error) {
+    if (clientGone(error)) return;
     console.error("analyze:", error.message);
+    if (aiBusy(res, error, "AI analysis is temporarily unavailable.")) return;
     return res.status(503).json({ error: "AI analysis is temporarily unavailable. Please retry in a moment." });
   }
 });
@@ -380,9 +490,11 @@ app.post("/api/analyze-upload", async (req, res) => {
   try {
     const prompt = mode === "general" ? `You are an expert campus recruiter and CV strategist. Read the attached CV WITHOUT assuming a target job. Return ONLY valid JSON with exactly: score (0-100), headline, summary, highlights (max 4), gaps (max 5), cvImprovements (max 5), rewrittenBullets (max 4 without inventing facts), plan (exactly 7 actionable steps), interviewQuestions (exactly 5 general interview questions grounded in this CV). Questions must cover the candidate's actual projects, experience, achievements, teamwork, ownership, problem solving and behavioural readiness. Do not invent facts or assume a role.` : `You are an expert campus recruiter. Read the attached CV and analyse it against the target job description. Career mode: ${career}. Return ONLY valid JSON with exactly: score (0-100), headline, summary, highlights (max 4), gaps (max 5), cvImprovements (max 5), rewrittenBullets (max 4 without inventing facts), plan (exactly 7), interviewQuestions (exactly 5 role-specific questions). Target JD:
 ${String(jd).slice(0, 3e4)}`;
-    return res.json(normalizeAnalysis(await generate("", { parts: [{ text: prompt }, { inlineData: { mimeType: mime, data } }] })));
+    return res.json(normalizeAnalysis(await generate("", { parts: [{ text: prompt }, { inlineData: { mimeType: mime, data } }], signal: aiSignal(res) })));
   } catch (error) {
+    if (clientGone(error)) return;
     console.error("analyze-upload:", error.message);
+    if (aiBusy(res, error, "AI analysis is temporarily unavailable.")) return;
     return res.status(503).json({ error: "AI analysis is temporarily unavailable. Please retry in a moment." });
   }
 });
@@ -427,13 +539,15 @@ app.post("/api/extract-cv", async (req, res) => {
   }
   try {
     const prompt = "Extract all readable text from this uploaded CV document faithfully and completely. Keep sections and bullet points. Return ONLY the plain extracted text without commentary.";
-    const aiResult = await generate("", { parts: [{ text: prompt }, { inlineData: { mimeType: mime, data } }] });
+    const aiResult = await generate("", { parts: [{ text: prompt }, { inlineData: { mimeType: mime, data } }], signal: aiSignal(res) });
     const text = typeof aiResult === "string" ? aiResult : aiResult?.text || aiResult?.candidates?.[0]?.content?.parts?.[0]?.text || "";
     if (text && text.trim().length > 30) {
       return res.json({ text: text.trim() });
     }
   } catch (e) {
+    if (clientGone(e)) return;
     console.warn("Server-side AI extraction error:", e.message);
+    if (aiBusy(res, e, "AI document extraction is temporarily unavailable.")) return;
   }
   return res.status(422).json({ error: "Could not extract text from this document." });
 });
@@ -456,9 +570,11 @@ ${String(jd).slice(0, 3e4)}`;
 ${context}
 
 ANSWERS:
-${JSON.stringify(safeAnswers)}`)));
+${JSON.stringify(safeAnswers)}`, { signal: aiSignal(res) })));
   } catch (error) {
+    if (clientGone(error)) return;
     console.error("interview-feedback:", error.message);
+    if (aiBusy(res, error, "Interview feedback is temporarily unavailable.")) return;
     return res.status(503).json({ error: "Interview feedback is temporarily unavailable. Please retry in a moment." });
   }
 });
@@ -521,7 +637,7 @@ PREVIOUS TURNS:
 ${JSON.stringify(Array.isArray(history) ? history.slice(-8) : []).slice(0, 12e3)}`;
   try {
     const parts = cvData && cvMime ? [{ text: prompt }, { inlineData: { mimeType: cvMime, data: cvData } }] : [{ text: prompt }];
-    const data = await generate(prompt, { parts, maxOutputTokens: 2500 });
+    const data = await generate(prompt, { parts, maxOutputTokens: 2500, signal: aiSignal(res) });
     if (!data || typeof data !== "object") throw new Error("Invalid interview turn");
     if (safeTurn >= safeMax) data.done = true;
     data.done = Boolean(data.done);
@@ -537,7 +653,9 @@ ${JSON.stringify(Array.isArray(history) ? history.slice(-8) : []).slice(0, 12e3)
     data.finalFeedback = data.done && data.finalFeedback && typeof data.finalFeedback === "object" ? normalizeFeedback(data.finalFeedback) : null;
     return res.json(data);
   } catch (error) {
+    if (clientGone(error)) return;
     console.error("interview-turn:", error.message);
+    if (aiBusy(res, error, "The AI interviewer is temporarily unavailable. Your answer was not scored.")) return;
     return res.status(503).json({ error: "The AI interviewer is temporarily unavailable. Your answer was not scored. Please retry this turn." });
   }
 });
@@ -547,9 +665,11 @@ app.post("/api/coach", async (req, res) => {
   if (!context.trim()) return res.status(400).json({ error: "Tell the coach a little about your goal or CV first." });
   const prompt = module2 === "ai" ? `Create a practical AI-at-work learning sprint for a student entering a ${career === "internship" ? "summer internship" : "corporate role"}. Focus on research, writing, analysis, meetings, automation, verification and responsible use. Return ONLY JSON with diagnosis, workflows (5), promptExamples (5), guardrails (5), sevenDayPlan (7). Context: ${String(context).slice(0, 12e3)}` : `Create a practical corporate-readiness micro-plan for a student entering a ${career === "internship" ? "summer internship" : "first full-time role"}. Focus on resilience, stress management, feedback, communication, priorities, boundaries and asking for help. Return ONLY JSON with score, diagnosis, actions (5), weeklyHabit, reflectionQuestion. Student context: ${String(context).slice(0, 12e3)}`;
   try {
-    return res.json(normalizeCoach(await generate(prompt)));
+    return res.json(normalizeCoach(await generate(prompt, { signal: aiSignal(res) })));
   } catch (error) {
+    if (clientGone(error)) return;
     console.error("coach:", error.message);
+    if (aiBusy(res, error, "AI coaching is temporarily unavailable.")) return;
     return res.status(503).json({ error: "AI coaching is temporarily unavailable. Please retry in a moment." });
   }
 });
@@ -581,9 +701,10 @@ Return ONLY valid JSON with exactly these fields:
 - recommendedCourse: (string) Specific course recommendation (e.g. "DeepLearning.AI: Generative AI for Everyone (Coursera)" or "Vanderbilt University: Prompt Engineering for ChatGPT").
 - nextQuestion: (string) A proactive follow-up question to help them deepen their AI skills.`;
   try {
-    const data = await generate(prompt, { maxOutputTokens: 2e3 });
+    const data = await generate(prompt, { maxOutputTokens: 2e3, signal: aiSignal(res) });
     return res.json(normalizeMentor(data));
   } catch (error) {
+    if (clientGone(error)) return;
     console.error("aimentor:", error.message);
     const lower = message.toLowerCase();
     let reply = "Generative AI can 3x your productivity when applied to repetitive drafting, synthesis, and structured analysis. The key is never treating the model as an oracle, but rather as a brilliant junior analyst that requires clear context, precise constraints, and independent verification.";
@@ -709,9 +830,10 @@ Return ONLY valid JSON with exactly these fields:
 - frameworkTip: (string) Practical resilience framework tip (e.g. ABCD model, Separating self from work, Trade-off matrix).
 - done: (boolean) true if the situation reached an agreed resolution, false if another turn is needed.`;
   try {
-    const data = await generate(prompt, { maxOutputTokens: 1800 });
+    const data = await generate(prompt, { maxOutputTokens: 1800, signal: aiSignal(res) });
     return res.json(normalizeRoleplay(data));
   } catch (error) {
+    if (clientGone(error)) return;
     console.error("roleplay:", error.message);
     const isDefensive = /not my fault|you didn't|wasn't me|confused by your|blame/i.test(message);
     const acknowledges = /thank you|appreciate|ownership|fix|update|priority|by \d|pm|am/i.test(message);
@@ -750,9 +872,11 @@ app.post("/api/demo", async (req, res) => {
   const company = str(body.company, 500) || "Target company", problem = str(body.problem, 12e3), idea = str(body.idea, 5e3);
   if (!problem.trim()) return res.status(400).json({ error: "Describe the company problem first." });
   try {
-    return res.json(normalizeDemo(await generate(`You are a product strategist helping a student impress a corporate interviewer. Analyse the company problem and create a credible product concept. Return ONLY valid JSON with: title, tagline, users, impact, pitch (array of 4 bullets), html. The html must be a complete self-contained polished interactive HTML document, inline CSS only, responsive, no external assets. It must include an interactive "Simulate Workflow" button with an inline <script> that demonstrates an in-page animated workflow progression, updating DOM status, logs, or metrics visually when clicked (do NOT use alert()). Company: ${String(company).slice(0, 500)}. Problem: ${String(problem).slice(0, 12e3)}. Candidate idea: ${String(idea).slice(0, 5e3)}`)));
+    return res.json(normalizeDemo(await generate(`You are a product strategist helping a student impress a corporate interviewer. Analyse the company problem and create a credible product concept. Return ONLY valid JSON with: title, tagline, users, impact, pitch (array of 4 bullets), html. The html must be a complete self-contained polished interactive HTML document, inline CSS only, responsive, no external assets. It must include an interactive "Simulate Workflow" button with an inline <script> that demonstrates an in-page animated workflow progression, updating DOM status, logs, or metrics visually when clicked (do NOT use alert()). Company: ${String(company).slice(0, 500)}. Problem: ${String(problem).slice(0, 12e3)}. Candidate idea: ${String(idea).slice(0, 5e3)}`, { signal: aiSignal(res) })));
   } catch (error) {
+    if (clientGone(error)) return;
     console.error("demo:", error.message);
+    if (aiBusy(res, error, "AI prototype generation is temporarily unavailable.")) return;
     return res.status(503).json({ error: "AI prototype generation is temporarily unavailable. Please retry in a moment." });
   }
 });
