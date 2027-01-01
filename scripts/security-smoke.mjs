@@ -295,6 +295,28 @@ try {
     }
   }
 
+  // AI upstream lifecycle: every route must pass a disconnect signal so a
+  // closed tab aborts the generation, and the router must keep its deadline
+  // over the body read with a bounded response size (behavioural coverage in
+  // scripts/ai-router-regression.mjs).
+  if ((serverSource.match(/aiSignal\(res\)/g) || []).length < 9) {
+    throw new Error('Every AI route must pass aiSignal(res) so client disconnects abort upstream work.');
+  }
+  const routerSource = readFileSync(new URL('../ai-router.cjs', import.meta.url), 'utf8');
+  for (const marker of ['AbortSignal.any', 'readBodyCapped(response)', 'AI_CLIENT_ABORTED', 'AI_RESPONSE_TOO_LARGE', 'AI_TIMEOUT', 'AI_UPSTREAM_RETRY_AFTER', 'parseRetryAfterMs']) {
+    if (!routerSource.includes(marker)) {
+      throw new Error(`ai-router.cjs is missing the upstream-lifecycle guard: ${marker}`);
+    }
+  }
+
+  // Upstream backpressure: AI routes that 503 must pass the cooldown /
+  // Retry-After wait to the student (header + body) instead of inviting an
+  // immediate retry into the same cooldown. Mentor/roleplay deliberately
+  // keep their deterministic fallback content instead.
+  if ((serverSource.match(/aiBusy\(res,/g) || []).length < 7) {
+    throw new Error('AI 503 routes must propagate Retry-After via aiBusy(res, ...).');
+  }
+
   // Trust/legal surface: privacy + terms must be served, extensionless
   // aliases must redirect to them, the sitemap must list them, and the
   // homepage must link them without unverified institutional claims.
@@ -348,7 +370,7 @@ try {
     throw new Error('Build must copy manifest.webmanifest into dist for static hosting.');
   }
 
-  console.log('PASS: CORS, security headers, API privacy headers, safe parser errors, health exemption, per-client API rate limiting with Retry-After/RateLimit headers, type-confused body validation, spoofed-CV rejection, AI-output normalization and generated-HTML isolation, the privacy/terms surface, the discoverability/installability surface and the static cache policy behave as expected.');
+  console.log('PASS: CORS, security headers, API privacy headers, safe parser errors, health exemption, per-client API rate limiting with Retry-After/RateLimit headers, type-confused body validation, spoofed-CV rejection, AI-output normalization and generated-HTML isolation, the privacy/terms surface, the discoverability/installability surface, the static cache policy and upstream Retry-After backpressure behave as expected.');
 } finally {
   stop();
   await new Promise(resolve => child.once('exit', resolve));
