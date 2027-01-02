@@ -15,6 +15,57 @@ const modules=[
 
 const fallback=mode=>({score:72,headline:mode==='general'?'Your CV has a solid base.':'Your profile has a solid base — now make it role-specific.',summary:'Strengthen evidence, clarity and outcomes before you interview.',highlights:['Clear academic foundation','Transferable problem-solving skills','Strong learning intent'],gaps:['Add measurable outcomes','Make ownership explicit','Connect your strongest evidence to the target role'],cvImprovements:['Lead bullets with action + outcome','Quantify scope only where your CV supports it','Move the strongest evidence higher'],rewrittenBullets:['Led a project using a structured approach to improve a measurable outcome.','Collaborated with a cross-functional team to deliver a project within the agreed timeline.'],plan:['Create a 90-second introduction','Strengthen your top three CV bullets','Build three STAR stories','Research the company and role','Practise five interview questions','Complete a realistic voice interview','Review feedback and repeat'],interviewQuestions:['Tell me about yourself and the experience you are most proud of.','Walk me through a project where you solved a difficult problem.','Tell me about a time you took ownership.','What is one piece of feedback that changed how you work?','What would you do in your first 30 days?']});
 
+// Modal dialog focus management (WAI-ARIA APG dialog pattern): on open move
+// focus into the dialog (first field/action, not the close button), keep
+// Tab/Shift+Tab cycling inside it, close on Escape, and restore focus to the
+// element that opened it on close (skipped if that element has unmounted,
+// e.g. the dialog confirmed and the screen changed).
+const DIALOG_FOCUSABLE='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+function useDialogFocus(open,onClose){
+ const ref=useRef(null);
+ const closeRef=useRef(onClose);
+ closeRef.current=onClose;
+ useEffect(()=>{
+  if(!open)return;
+  const trigger=document.activeElement;
+  const card=ref.current;
+  const focusables=()=>card?[...card.querySelectorAll(DIALOG_FOCUSABLE)].filter(el=>el.offsetParent!==null):[];
+  const items=focusables();
+  (items.find(el=>!el.classList.contains('modal-x'))||items[0]||card)?.focus?.();
+  const onKey=e=>{
+   if(e.key==='Escape'){e.preventDefault();closeRef.current?.();return}
+   if(e.key!=='Tab'||!card)return;
+   const list=focusables();
+   if(!list.length){e.preventDefault();card.focus?.();return}
+   const first=list[0],last=list[list.length-1];
+   if(e.shiftKey&&(document.activeElement===first||!card.contains(document.activeElement))){e.preventDefault();last.focus()}
+   else if(!e.shiftKey&&(document.activeElement===last||!card.contains(document.activeElement))){e.preventDefault();first.focus()}
+  };
+  document.addEventListener('keydown',onKey,true);
+  return()=>{
+   document.removeEventListener('keydown',onKey,true);
+   if(trigger&&trigger.isConnected&&typeof trigger.focus==='function')trigger.focus();
+  };
+ },[open]);
+ return ref;
+}
+
+// WAI-ARIA APG tabs pattern: roving tabindex (only the selected tab is a Tab
+// stop, set at each tab below) plus ArrowLeft/ArrowRight/Home/End moving
+// focus between tabs with automatic activation (panels are local, so
+// activating on arrow key is the APG-recommended mode). Clicking the target
+// reuses each tab's existing onClick, so mouse behaviour is unchanged.
+function handleTabListKeyDown(e){
+ if(!['ArrowRight','ArrowLeft','Home','End'].includes(e.key))return;
+ const tabs=[...e.currentTarget.querySelectorAll('[role="tab"]:not([disabled])')];
+ const i=tabs.indexOf(document.activeElement);
+ if(i<0||!tabs.length)return;
+ e.preventDefault();
+ const next=e.key==='Home'?tabs[0]:e.key==='End'?tabs[tabs.length-1]
+  :tabs[(i+(e.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length];
+ next.focus();next.click();
+}
+
 const readSession=(key,f='')=>{try{return sessionStorage.getItem(key)||f}catch{return f}};
 const saveSession=(key,v)=>{try{sessionStorage.setItem(key,v)}catch{}};
 
@@ -624,34 +675,34 @@ function Dashboard({profile,onLogout,onNewApp,onOpen,onMasterCV,onEditCV,onInter
 
   {/* Step Banner */}
   <div className="pipeline-steps">
-   <div className={`pipe-step ${hasMaster?'done':''}`} onClick={onMasterCV}>
+   <div className={`pipe-step ${hasMaster?'done':''}`} role="button" tabIndex={0} aria-label={hasMaster?'Step 1 of 3: Master CV saved, update your Master CV':'Step 1 of 3: Upload and finalise your Master CV'} onClick={onMasterCV} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onMasterCV()}}}>
     <span className="pipe-num">{hasMaster?'✓':'1'}</span>
     <div><b>Master CV</b><span>{hasMaster?'Saved ✅ — click to update':'Upload & finalise your base CV'}</span></div>
    </div>
-   <div className="pipe-arrow">→</div>
-   <div className={`pipe-step ${hasMaster?'active':''}`} onClick={hasMaster?onNewApp:undefined}>
+   <div className="pipe-arrow" aria-hidden="true">→</div>
+   <div className={`pipe-step ${hasMaster?'active':''}`} role="button" tabIndex={hasMaster?0:-1} aria-disabled={hasMaster?undefined:true} aria-label={hasMaster?'Step 2 of 3: Add a job application':'Step 2 of 3: Add a job application, complete step 1 first'} onClick={hasMaster?onNewApp:undefined} onKeyDown={e=>{if(hasMaster&&(e.key==='Enter'||e.key===' ')){e.preventDefault();onNewApp()}}}>
     <span className="pipe-num">2</span>
     <div><b>Add a Job Application</b><span>{hasMaster?'Tailored CV + JD-specific interview':'Complete step 1 first'}</span></div>
    </div>
-   <div className="pipe-arrow">→</div>
+   <div className="pipe-arrow" aria-hidden="true">→</div>
    <div className="pipe-step">
     <span className="pipe-num">3</span>
     <div><b>Interview & Improve</b><span>Per-job score + CV updates post-interview</span></div>
    </div>
   </div>
 
-  <div className="dash-tabs">
-   <button className={tab==='apps'?'selected':''} onClick={()=>handleTab('apps')}>📁 My Applications <span className="tab-count">{apps.length}</span></button>
-   <button className={tab==='interviews'?'selected':''} onClick={()=>handleTab('interviews')}>🎙️ Interview History <span className="tab-count">{interviews.length}</span></button>
+  <div className="dash-tabs" role="group" aria-label="Dashboard views">
+   <button type="button" className={tab==='apps'?'selected':''} aria-pressed={tab==='apps'} onClick={()=>handleTab('apps')}><span aria-hidden="true">📁</span> My Applications <span className="tab-count">{apps.length}</span></button>
+   <button type="button" className={tab==='interviews'?'selected':''} aria-pressed={tab==='interviews'} onClick={()=>handleTab('interviews')}><span aria-hidden="true">🎙️</span> Interview History <span className="tab-count">{interviews.length}</span></button>
   </div>
 
   {tab==='apps'&&<div className="dash-grid">
    {/* Master CV card */}
-   <div className={`input-card dash-card master-cv-card ${hasMaster?'ready':''}`} role="button" onClick={onMasterCV}>
+   <div className={`input-card dash-card master-cv-card ${hasMaster?'ready':''}`} role="button" tabIndex={0} aria-label={hasMaster?'Edit your Master CV':'Upload your Master CV'} onClick={onMasterCV} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onMasterCV()}}}>
     <div className="card-center"><FileText size={28}/><b>Master CV</b><span>{hasMaster?'Edit your base CV':'Upload your base CV'}</span>{hasMaster&&<span className="cv-preview">{masterCV.slice(0,80)}…</span>}{hasMaster&&<span className="master-badge">✓ Ready</span>}</div>
    </div>
    {/* New Application CTA */}
-   <div className={`input-card dash-card new-card ${!hasMaster?'locked':''}`} role="button" onClick={hasMaster?onNewApp:onMasterCV}>
+   <div className={`input-card dash-card new-card ${!hasMaster?'locked':''}`} role="button" tabIndex={0} aria-label={hasMaster?'Apply to a new job':'Upload Master CV first'} onClick={hasMaster?onNewApp:onMasterCV} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();(hasMaster?onNewApp:onMasterCV)()}}}>
     <div className="card-center">
      <Plus size={28}/>
      <b>{hasMaster?'Apply to a New Job':'Upload Master CV First'}</b>
@@ -678,9 +729,9 @@ function Dashboard({profile,onLogout,onNewApp,onOpen,onMasterCV,onEditCV,onInter
     </div>
     <div className="app-jd-tag">{a.jd?<span className="has-jd">🎯 JD attached</span>:<span className="no-jd">📄 General</span>}</div>
     <div className="card-actions">
-     <button className="secondary" onClick={()=>onEditCV(a)}><FileText size={14}/> Edit CV</button>
-     <button className="primary" style={{padding:'10px 14px',fontSize:'12px'}} onClick={()=>onInterview(a)}><Mic size={14}/> Interview</button>
-     <button className="ghost-sm danger" onClick={()=>del(a.id)}>✕</button>
+     <button type="button" className="secondary" aria-label={`Edit CV for ${a.role||'General Role'}`} onClick={()=>onEditCV(a)}><FileText size={14}/> Edit CV</button>
+     <button type="button" className="primary" style={{padding:'10px 14px',fontSize:'12px'}} aria-label={`Interview for ${a.role||'General Role'}`} onClick={()=>onInterview(a)}><Mic size={14}/> Interview</button>
+     <button type="button" className="ghost-sm danger" aria-label={`Delete application ${a.role||'General Role'}`} title={`Delete application ${a.role||'General Role'}`} onClick={()=>del(a.id)}><span aria-hidden="true">✕</span></button>
     </div>
    </div>)}
   </div>}
@@ -705,11 +756,11 @@ function Dashboard({profile,onLogout,onNewApp,onOpen,onMasterCV,onEditCV,onInter
       </div>
      </div>
      <div className="history-card-footer">
-      <button className="primary" style={{padding:'8px 14px',fontSize:'12px'}} onClick={e=>{e.stopPropagation();onViewInterview&&onViewInterview(iv);}}>
+      <button type="button" className="primary" style={{padding:'8px 14px',fontSize:'12px'}} aria-label={`View Full Report & Audio for ${iv.role||'General Interview'}`} onClick={e=>{e.stopPropagation();onViewInterview&&onViewInterview(iv);}}>
        <FileText size={14}/> View Full Report &amp; Audio →
       </button>
-      <button className="ghost-sm danger" title="Delete interview" onClick={e=>{e.stopPropagation();delIv(iv.id);}}>
-       <Trash2 size={14}/>
+      <button type="button" className="ghost-sm danger" aria-label={`Delete interview report for ${iv.role||'General Interview'}`} title={`Delete interview report for ${iv.role||'General Interview'}`} onClick={e=>{e.stopPropagation();delIv(iv.id);}}>
+       <Trash2 size={14} aria-hidden="true"/>
       </button>
      </div>
     </div>;
@@ -758,6 +809,7 @@ function App(){
  const[loading,setLoading]=useState(false),[result,setResult]=useState(null),[qIndex,setQIndex]=useState(0),[answers,setAnswers]=useState([]);
  const[profile,setProfile]=useState(()=>db.getProfile()),[appId,setAppId]=useState(null),[roleName,setRoleName]=useState(''),[showRoleModal,setShowRoleModal]=useState(false);
  const[masterSaved,setMasterSaved]=useState(false);
+ const roleDialogRef=useDialogFocus(showRoleModal,()=>setShowRoleModal(false));
  const questions=useMemo(()=>getSafeInterviewQuestions(result?.interviewQuestions,cv,jd,roleName),[result,cv,jd,roleName]);
 
  useLayoutEffect(()=>{
@@ -892,7 +944,7 @@ function App(){
   setScreen('feedback');
  };
   const goHome=()=>{scrollToTop();setScreen('home')};
-   if(screen==='home'){if(profile)return <Workspace title="My Workspace" subtitle="Your preparation hub." icon={<Folder/>} onHome={goHome}><Dashboard profile={profile} onLogout={handleLogout} onNewApp={promptNewApp} onOpen={openApp} onMasterCV={openMasterCV} onEditCV={editCV} onInterview={directInterview} onViewInterview={viewInterviewReport} onModule={setScreen}/>{showRoleModal&&<div className="modal" onClick={e=>e.target===e.currentTarget&&setShowRoleModal(false)}><div className="modal-card login-card"><span className="eyebrow">NEW JOB APPLICATION</span><h2>Which role are you applying for?</h2><p>Give it a name — your Master CV will be pre-loaded and you can add the job description on the next screen.</p><input type="text" className="login-input" placeholder="e.g. Deloitte – Management Consulting Intern" value={roleName} onChange={e=>setRoleName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&confirmNewApp(roleName)} autoFocus/><div style={{display:'flex',gap:'12px',justifyContent:'center'}}><button className="ghost-sm" onClick={()=>setShowRoleModal(false)}>Cancel</button><button className="primary" onClick={()=>confirmNewApp(roleName)}>Create <ArrowRight size={16}/></button></div></div></div>}</Workspace>;return <Home career={career}setCareer={changeCareer}choosePrep={choosePrep}openModule={setScreen}onLogin={handleLogin}onHome={goHome}/>}
+   if(screen==='home'){if(profile)return <Workspace title="My Workspace" subtitle="Your preparation hub." icon={<Folder/>} onHome={goHome}><Dashboard profile={profile} onLogout={handleLogout} onNewApp={promptNewApp} onOpen={openApp} onMasterCV={openMasterCV} onEditCV={editCV} onInterview={directInterview} onViewInterview={viewInterviewReport} onModule={setScreen}/>{showRoleModal&&<div className="modal" onClick={e=>e.target===e.currentTarget&&setShowRoleModal(false)}><div className="modal-card login-card" ref={roleDialogRef} role="dialog" aria-modal="true" aria-label="New job application" tabIndex={-1}><span className="eyebrow">NEW JOB APPLICATION</span><h2>Which role are you applying for?</h2><p>Give it a name — your Master CV will be pre-loaded and you can add the job description on the next screen.</p><input type="text" className="login-input" aria-label="Role you are applying for" placeholder="e.g. Deloitte – Management Consulting Intern" value={roleName} onChange={e=>setRoleName(e.target.value)} onKeyDown={e=>e.key==='Enter'&&confirmNewApp(roleName)} autoFocus/><div style={{display:'flex',gap:'12px',justifyContent:'center'}}><button className="ghost-sm" onClick={()=>setShowRoleModal(false)}>Cancel</button><button className="primary" onClick={()=>confirmNewApp(roleName)}>Create <ArrowRight size={16}/></button></div></div></div>}</Workspace>;return <Home career={career}setCareer={changeCareer}choosePrep={choosePrep}openModule={setScreen}onLogin={handleLogin}onHome={goHome}/>}
   if(screen==='resume')return <Workspace title={prep==='general'?'General CV Preparation':'CV + Job Description'} subtitle={prep==='general'?'Review your CV without a target role. Save the final version before interviewing.':'Upload your CV and one specific JD. Improve the CV before you practise the role-specific interview.'} icon={<FileText/>} back={()=>setScreen('home')} onHome={goHome}><Prep prep={prep}setPrep={setPrep}cv={cv}setCv={setCv}jd={jd}setJd={setJd}cvFile={cvFile}jdFile={jdFile}parseFile={parseFile}clearFile={clearFile}analyze={analyze}loading={loading}/></Workspace>;
   if(screen==='cvstudio')return <Workspace title="Improve your CV first" subtitle={prep==='general'?'Review, edit and save your CV. Your interview will use the final version.':'Make your CV stronger for this role before you practise the interview.'} icon={<Sparkles/>} back={()=>setScreen('resume')} onHome={goHome}><CVStudio result={result||fallback(prep)}initial={cv}jd={jd}mode={prep}isMasterCV={appId==='master'}onSave={saveFinal}onContinue={startInterview}onGoHome={goHome}onCustomRoleInterview={(role,comp,text)=>{setRoleName(comp?`${comp} – ${role}`:role);if(text)setCv(text);setQIndex(0);setAnswers([]);setScreen('interview')}}/></Workspace>;
 
@@ -912,10 +964,10 @@ function App(){
   return <Workspace title={modules.find(x=>x.id===screen)?.title||'GetJobReady'} subtitle={modules.find(x=>x.id===screen)?.text||''} icon={<Sparkles/>} back={()=>setScreen('home')} onHome={goHome}><Module id={screen}career={career}/></Workspace>
  }
 
-function Header({onHow,back,onHome}){return <header><div className="header-left">{back&&<button className="back"onClick={()=>{scrollToTop();back()}}>← Back</button>}</div><button className="brand"onClick={()=>{scrollToTop();if(onHome)onHome()}}style={{background:'none',border:'none',padding:0,cursor:onHome?'pointer':'default'}}><img src="/logo.svg" alt="GetJobReady Logo" style={{width:'42px',height:'42px',borderRadius:'14px',objectFit:'contain',display:'block'}} /><span>GetJobReady<span className="dot">.online</span></span></button>{onHow?<button className="ghost"onClick={onHow}><Sparkles size={15}/> How it works</button>:<div className="header-spacer"/>}</header>}
+function Header({onHow,back,onHome}){return <header><div className="header-left">{back&&<button className="back"onClick={()=>{scrollToTop();back()}}>← Back</button>}</div><button className="brand"onClick={()=>{scrollToTop();if(onHome)onHome()}}style={{background:'none',border:'none',padding:0,cursor:onHome?'pointer':'default'}}><img src="/logo.svg" alt="" style={{width:'42px',height:'42px',borderRadius:'14px',objectFit:'contain',display:'block'}} /><span>GetJobReady<span className="dot">.online</span></span></button>{onHow?<button className="ghost"onClick={onHow}><Sparkles size={15}/> How it works</button>:<div className="header-spacer"/>}</header>}
 
 
-function Home({career,setCareer,choosePrep,openModule,onLogin,onHome}){const[how,setHow]=useState(false),[showLogin,setShowLogin]=useState(false),[email,setEmail]=useState('');return <div className="app"><Header onHow={()=>setHow(true)} onHome={onHome}/><main className="hero"><div><span className="trust-badge"><Sparkles size={13}/> AI CV review &amp; voice interview practice</span></div><div className="eyebrow">{career==='internship'?'INTERNSHIP TRACK':'FULL-TIME TRACK'} · AI-POWERED CAREER READINESS</div><h1>Your degree got you here.<br/><em>Let's get you hired.</em></h1><p className="lead">{career==='internship'?'Build a strong campus story, sharpen your CV and practise with a real AI voice interviewer before the big day.':'Improve your CV for the exact role, then practise a hands-free AI interview that adapts to your answers.'}</p><div className="career-toggle"><button className={career==='internship'?'active':''}onClick={()=>setCareer('internship')}>☀️ Internship</button><button className={career==='job'?'active':''}onClick={()=>setCareer('job')}>💼 Full-time</button></div><button className="primary hero-btn"onClick={()=>setShowLogin(true)}>Enter Workspace <ArrowRight size={18}/></button><div className="hero-stats"><div className="stat"><span className="stat-num">4</span><span className="stat-label">Prep Steps</span></div><div className="stat"><span className="stat-num">100%</span><span className="stat-label">Voice-powered</span></div><div className="stat"><span className="stat-num">Free</span><span className="stat-label">No payment needed</span></div></div><div className="proof"><span><CheckCircle2 size={16}/> CV review before interview</span><span><CheckCircle2 size={16}/> Hands-free voice interview</span><span><CheckCircle2 size={16}/> Instant feedback &amp; transcript</span></div></main><div className="stage-divider"><h3 className="stage-title"><span className="stage-badge">Stage 1</span> Placement Interview Gauntlet</h3><span className="stage-desc">Calibrate CV, voice simulation &amp; final round pitch</span></div><section className="module-grid" style={{gridTemplateColumns:'repeat(3,1fr)',paddingBottom:'20px'}}>{modules.slice(0,3).map(m=><button className="module-card"key={m.id}onClick={()=>m.id==='resume'?setShowLogin(true):m.id==='interview'?setShowLogin(true):openModule(m.id)}><div className="module-top"><span className="module-icon"><m.icon size={21}/></span><span className="pill">{m.tag}</span></div><h3>{m.title}</h3><p>{m.text}</p><span className="card-link">{m.id==='interview'?'Start with your CV':'Open'} <ChevronRight size={16}/></span></button>)}</section><div className="stage-divider"><h3 className="stage-title"><span className="stage-badge">Stage 2</span> Day-1 Corporate Launchpad</h3><span className="stage-desc">Workplace habits, feedback resilience &amp; AI workflows</span></div><section className="module-grid" style={{gridTemplateColumns:'repeat(2,1fr)',maxWidth:'840px',paddingBottom:'48px'}}>{modules.slice(3,5).map(m=><button className="module-card"key={m.id}onClick={()=>openModule(m.id)}><div className="module-top"><span className="module-icon"><m.icon size={21}/></span><span className="pill">{m.tag}</span></div><h3>{m.title}</h3><p>{m.text}</p><span className="card-link">Open <ChevronRight size={16}/></span></button>)}</section><section className="roadmap"><div><span className="eyebrow">THE JOURNEY</span><h2>Prepare → practise → improve.</h2></div><div className="steps"><div><b>01</b><span>Prepare</span><small>CV review + editor</small></div><div><b>02</b><span>Practise</span><small>Hands-free voice</small></div><div><b>03</b><span>Improve</span><small>Transcript + feedback</small></div></div></section><footer>Built for students entering their first internship or corporate role. · <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a></footer>{how&&<div className="modal"onClick={e=>e.target===e.currentTarget&&setHow(false)}><div className="modal-card"><button className="modal-x"onClick={()=>setHow(false)}><X size={18}/></button><span className="eyebrow">HOW GETJOBREADY WORKS</span><h2>Prepare → practise → improve.</h2><div className="how-steps"><div><b>01</b><strong>Upload your CV</strong><span>Use General CV mode or add one specific JD.</span></div><div><b>02</b><strong>Improve before interviewing</strong><span>AI reviews your CV and gives you an editable version. If AI is temporarily unavailable, the CV studio still opens with a useful local review.</span></div><div><b>03</b><strong>Have a real voice interview</strong><span>AI asks the question aloud, then your answer is captured into the live transcript automatically.</span></div><div><b>04</b><strong>Get adaptive feedback</strong><span>Review your transcript, strengths and next actions.</span></div></div><button className="primary wide"onClick={()=>{setHow(false);setShowLogin(true)}}>Enter Workspace <ArrowRight size={18}/></button></div></div>}{showLogin&&<div className="modal"onClick={e=>e.target===e.currentTarget&&setShowLogin(false)}><div className="modal-card login-card"><button className="modal-x"onClick={()=>setShowLogin(false)}><X size={18}/></button><span className="eyebrow">ACCESS WORKSPACE</span><h2>Enter your email</h2><p>We'll save your CVs and interview history securely on your device.</p><input type="email"className="login-input"placeholder="student@university.edu"value={email}onChange={e=>setEmail(e.target.value)}onKeyDown={e=>e.key==='Enter'&&email.trim().length>0&&onLogin(email)}/><button className="primary wide"onClick={()=>{if(email.trim().length>0)onLogin(email);else alert('Please enter your email.')}}>Continue <ArrowRight size={18}/></button></div></div>}</div>}
+function Home({career,setCareer,choosePrep,openModule,onLogin,onHome}){const[how,setHow]=useState(false),[showLogin,setShowLogin]=useState(false),[email,setEmail]=useState(''),[emailError,setEmailError]=useState('');const submitEmail=()=>{const value=email.trim();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)){setEmailError(value?'Enter a valid email address, like student@university.edu.':'Please enter your email address.');return}setEmailError('');onLogin(value)};const howDialogRef=useDialogFocus(how,()=>setHow(false)),loginDialogRef=useDialogFocus(showLogin,()=>setShowLogin(false));return <div className="app"><a className="skip-link" href="#main-content">Skip to main content</a><Header onHow={()=>setHow(true)} onHome={onHome}/><main className="hero" id="main-content" tabIndex={-1}><div><span className="trust-badge"><Sparkles size={13}/> AI CV review &amp; voice interview practice</span></div><div className="eyebrow">{career==='internship'?'INTERNSHIP TRACK':'FULL-TIME TRACK'} · AI-POWERED CAREER READINESS</div><h1>Your degree got you here.<br/><em>Let's get you hired.</em></h1><p className="lead">{career==='internship'?'Build a strong campus story, sharpen your CV and practise with a real AI voice interviewer before the big day.':'Improve your CV for the exact role, then practise a hands-free AI interview that adapts to your answers.'}</p><div className="career-toggle" role="group" aria-label="Career track"><button className={career==='internship'?'active':''} aria-pressed={career==='internship'} onClick={()=>setCareer('internship')}>☀️ Internship</button><button className={career==='job'?'active':''} aria-pressed={career==='job'} onClick={()=>setCareer('job')}>💼 Full-time</button></div><button className="primary hero-btn"onClick={()=>setShowLogin(true)}>Enter Workspace <ArrowRight size={18}/></button><div className="hero-stats"><div className="stat"><span className="stat-num">4</span><span className="stat-label">Prep Steps</span></div><div className="stat"><span className="stat-num">100%</span><span className="stat-label">Voice-powered</span></div><div className="stat"><span className="stat-num">Free</span><span className="stat-label">No payment needed</span></div></div><div className="proof"><span><CheckCircle2 size={16}/> CV review before interview</span><span><CheckCircle2 size={16}/> Hands-free voice interview</span><span><CheckCircle2 size={16}/> Instant feedback &amp; transcript</span></div></main><div className="stage-divider"><h3 className="stage-title"><span className="stage-badge">Stage 1</span> Placement Interview Gauntlet</h3><span className="stage-desc">Calibrate CV, voice simulation &amp; final round pitch</span></div><section className="module-grid" style={{gridTemplateColumns:'repeat(3,1fr)',paddingBottom:'20px'}}>{modules.slice(0,3).map(m=><button className="module-card"key={m.id}onClick={()=>m.id==='resume'?setShowLogin(true):m.id==='interview'?setShowLogin(true):openModule(m.id)}><div className="module-top"><span className="module-icon"><m.icon size={21}/></span><span className="pill">{m.tag}</span></div><h3>{m.title}</h3><p>{m.text}</p><span className="card-link">{m.id==='interview'?'Start with your CV':'Open'} <ChevronRight size={16}/></span></button>)}</section><div className="stage-divider"><h3 className="stage-title"><span className="stage-badge">Stage 2</span> Day-1 Corporate Launchpad</h3><span className="stage-desc">Workplace habits, feedback resilience &amp; AI workflows</span></div><section className="module-grid" style={{gridTemplateColumns:'repeat(2,1fr)',maxWidth:'840px',paddingBottom:'48px'}}>{modules.slice(3,5).map(m=><button className="module-card"key={m.id}onClick={()=>openModule(m.id)}><div className="module-top"><span className="module-icon"><m.icon size={21}/></span><span className="pill">{m.tag}</span></div><h3>{m.title}</h3><p>{m.text}</p><span className="card-link">Open <ChevronRight size={16}/></span></button>)}</section><section className="roadmap"><div><span className="eyebrow">THE JOURNEY</span><h2>Prepare → practise → improve.</h2></div><div className="steps"><div><b>01</b><span>Prepare</span><small>CV review + editor</small></div><div><b>02</b><span>Practise</span><small>Hands-free voice</small></div><div><b>03</b><span>Improve</span><small>Transcript + feedback</small></div></div></section><footer>Built for students entering their first internship or corporate role. · <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a></footer>{how&&<div className="modal"onClick={e=>e.target===e.currentTarget&&setHow(false)}><div className="modal-card" ref={howDialogRef} role="dialog" aria-modal="true" aria-label="How GetJobReady works" tabIndex={-1}><button className="modal-x" aria-label="Close dialog" onClick={()=>setHow(false)}><X size={18}/></button><span className="eyebrow">HOW GETJOBREADY WORKS</span><h2>Prepare → practise → improve.</h2><div className="how-steps"><div><b>01</b><strong>Upload your CV</strong><span>Use General CV mode or add one specific JD.</span></div><div><b>02</b><strong>Improve before interviewing</strong><span>AI reviews your CV and gives you an editable version. If AI is temporarily unavailable, the CV studio still opens with a useful local review.</span></div><div><b>03</b><strong>Have a real voice interview</strong><span>AI asks the question aloud, then your answer is captured into the live transcript automatically.</span></div><div><b>04</b><strong>Get adaptive feedback</strong><span>Review your transcript, strengths and next actions.</span></div></div><button className="primary wide"onClick={()=>{setHow(false);setShowLogin(true)}}>Enter Workspace <ArrowRight size={18}/></button></div></div>}{showLogin&&<div className="modal"onClick={e=>e.target===e.currentTarget&&setShowLogin(false)}><div className="modal-card login-card" ref={loginDialogRef} role="dialog" aria-modal="true" aria-label="Enter your email" tabIndex={-1}><button className="modal-x" aria-label="Close dialog" onClick={()=>setShowLogin(false)}><X size={18}/></button><span className="eyebrow">ACCESS WORKSPACE</span><h2>Enter your email</h2><p>We'll save your CVs and interview history securely on your device.</p><input type="email" name="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="go" className="login-input" aria-label="Email address" autoComplete="email" required aria-invalid={emailError?true:undefined} aria-describedby={emailError?'login-email-error':undefined} placeholder="student@university.edu"value={email}onChange={e=>{setEmail(e.target.value);if(emailError)setEmailError('')}}onKeyDown={e=>e.key==='Enter'&&submitEmail()}/>{emailError&&<p id="login-email-error" role="alert" className="field-error">{emailError}</p>}<button className="primary wide"onClick={submitEmail}>Continue <ArrowRight size={18}/></button></div></div>}</div>}
 
 function Workspace({title,subtitle,icon,back,onHome,children,compact}){
  useLayoutEffect(()=>{
@@ -924,7 +976,7 @@ function Workspace({title,subtitle,icon,back,onHome,children,compact}){
   const t=setTimeout(scrollToTop,50);
   return ()=>{cancelAnimationFrame(raf);clearTimeout(t)};
  },[]);
- return <div className="app"><Header back={back} onHome={onHome}/><main className={compact?'workspace workspace-compact':'workspace'}>{!compact&&<div className="workspace-head"><span className="big-icon">{icon}</span><div><div className="eyebrow">YOUR PREPARATION</div><h1>{title}</h1><p>{subtitle}</p></div></div>}{children}</main></div>}
+ return <div className="app"><a className="skip-link" href="#main-content">Skip to main content</a><Header back={back} onHome={onHome}/><main className={compact?'workspace workspace-compact':'workspace'} id="main-content" tabIndex={-1}>{!compact&&<div className="workspace-head"><span className="big-icon">{icon}</span><div><div className="eyebrow">YOUR PREPARATION</div><h1>{title}</h1><p>{subtitle}</p></div></div>}{children}</main></div>}
 
 function Prep({prep,setPrep,cv,setCv,jd,setJd,cvFile,jdFile,parseFile,clearFile,analyze,loading}){
  const presets=[
@@ -938,7 +990,7 @@ function Prep({prep,setPrep,cv,setCv,jd,setJd,cvFile,jdFile,parseFile,clearFile,
    saveSession('gjr_jd_text',p.jd);
    setTimeout(()=>scrollToElement('#jdText',{offset:80,behavior:'smooth'}),50);
   };
-  return <><div className="mode-switch"role="tablist"><button className={prep==='general'?'selected':''}onClick={()=>setPrep('general')}><span>📄</span><b>General CV</b>{prep==='general'&&<Check size={16}/>}</button><button className={prep==='specific'?'selected':''}onClick={()=>{setPrep('specific');saveSession('gjr_cv_mode','specific');setTimeout(()=>scrollToElement('.preset-container, #jdText',{offset:80,behavior:'smooth'}),50);}}><span>🎯</span><b>CV + specific JD</b>{prep==='specific'&&<Check size={16}/>}</button></div><div className="form-grid"><div className="input-card"><div className="label"><FileText size={17}/> Your CV</div><label className="dropzone"><Upload size={27}/><b>{cvFile?.name||'Upload your CV'}</b><span>{cvFile?'CV loaded · ready for review':'PDF, DOCX or TXT · or paste below'}</span><input type="file"accept=".pdf,.txt,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"onChange={e=>{const f=e.target.files?.[0];e.target.value='';parseFile('cv',f)}}/></label>{cvFile&&<button className="clear-file"onClick={()=>clearFile('cv')}><X size={15}/> Remove file</button>}<div className="or"><span>or paste CV text</span></div><textarea id="cvText"value={cv}onChange={e=>{setCv(e.target.value);saveSession('gjr_cv_text',e.target.value)}}placeholder="Paste your CV here…"/></div>{prep==='specific'?<div className="input-card"><div className="label"><BriefcaseBusiness size={17}/> Target Job Description</div><div className="preset-container"><span className="preset-title">⚡ Campus Placement Presets:</span><div className="preset-bar">{presets.map(p=><button key={p.label}className="preset-pill"type="button"onClick={()=>applyPreset(p)}>+ {p.label}</button>)}</div></div><label className="dropzone"><Upload size={27}/><b>{jdFile?.name||'Upload the job description'}</b><span>{jdFile?'JD loaded · role matching ready':'PDF or TXT · or paste below'}</span><input type="file"accept=".pdf,.txt,application/pdf,text/plain"onChange={e=>{const f=e.target.files?.[0];e.target.value='';parseFile('jd',f)}}/></label>{jdFile&&<button className="clear-file"onClick={()=>clearFile('jd')}><X size={15}/> Remove JD</button>}<div className="or"><span>or paste JD text</span></div><textarea id="jdText"className="tall"value={jd}onChange={e=>{setJd(e.target.value);saveSession('gjr_jd_text',e.target.value)}}placeholder="Paste the target job description or choose a campus recruiter preset above…"/></div>:<div className="input-card mode-explainer"><div className="label"><Sparkles size={17}/> General CV mode</div><div className="module-hero"><span className="eyebrow">CV ONLY</span><h2>No JD needed.</h2><p>Your CV is analysed on its own. You will edit and save the version you want the AI interviewer to use.</p></div></div>}<div className="full action-row"><div><b>{prep==='general'?'Ready to improve your CV?':'Ready to improve and match your CV?'}</b><span>Nothing sends you straight to interview. CV review always comes first.</span></div><button className="primary"disabled={loading||!cv.trim()||prep==='specific'&&!jd.trim()}onClick={analyze}>{loading?'Reviewing your CV…':<>Review & improve my CV <ArrowRight size={18}/></>}</button></div></div></>
+  return <><div className="mode-switch" role="group" aria-label="CV review mode"><button className={prep==='general'?'selected':''} aria-pressed={prep==='general'} onClick={()=>setPrep('general')}><span>📄</span><b>General CV</b>{prep==='general'&&<Check size={16}/>}</button><button className={prep==='specific'?'selected':''} aria-pressed={prep==='specific'} onClick={()=>{setPrep('specific');saveSession('gjr_cv_mode','specific');setTimeout(()=>scrollToElement('.preset-container, #jdText',{offset:80,behavior:'smooth'}),50);}}><span>🎯</span><b>CV + specific JD</b>{prep==='specific'&&<Check size={16}/>}</button></div><div className="form-grid"><div className="input-card"><div className="label"><FileText size={17}/> Your CV</div><label className="dropzone"><Upload size={27}/><b>{cvFile?.name||'Upload your CV'}</b><span>{cvFile?'CV loaded · ready for review':'PDF, DOCX or TXT · or paste below'}</span><input type="file"accept=".pdf,.txt,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"onChange={e=>{const f=e.target.files?.[0];e.target.value='';parseFile('cv',f)}}/></label>{cvFile&&<button className="clear-file"onClick={()=>clearFile('cv')}><X size={15}/> Remove file</button>}<div className="or"><span>or paste CV text</span></div><textarea id="cvText" aria-label="Your CV text" value={cv}onChange={e=>{setCv(e.target.value);saveSession('gjr_cv_text',e.target.value)}}placeholder="Paste your CV here…"/></div>{prep==='specific'?<div className="input-card"><div className="label"><BriefcaseBusiness size={17}/> Target Job Description</div><div className="preset-container"><span className="preset-title">⚡ Campus Placement Presets:</span><div className="preset-bar">{presets.map(p=><button key={p.label}className="preset-pill"type="button"onClick={()=>applyPreset(p)}>+ {p.label}</button>)}</div></div><label className="dropzone"><Upload size={27}/><b>{jdFile?.name||'Upload the job description'}</b><span>{jdFile?'JD loaded · role matching ready':'PDF or TXT · or paste below'}</span><input type="file"accept=".pdf,.txt,application/pdf,text/plain"onChange={e=>{const f=e.target.files?.[0];e.target.value='';parseFile('jd',f)}}/></label>{jdFile&&<button className="clear-file"onClick={()=>clearFile('jd')}><X size={15}/> Remove JD</button>}<div className="or"><span>or paste JD text</span></div><textarea id="jdText" aria-label="Target job description text" className="tall" value={jd}onChange={e=>{setJd(e.target.value);saveSession('gjr_jd_text',e.target.value)}}placeholder="Paste the target job description or choose a campus recruiter preset above…"/></div>:<div className="input-card mode-explainer"><div className="label"><Sparkles size={17}/> General CV mode</div><div className="module-hero"><span className="eyebrow">CV ONLY</span><h2>No JD needed.</h2><p>Your CV is analysed on its own. You will edit and save the version you want the AI interviewer to use.</p></div></div>}<div className="full action-row"><div><b>{prep==='general'?'Ready to improve your CV?':'Ready to improve and match your CV?'}</b><span>Nothing sends you straight to interview. CV review always comes first.</span></div><button className="primary"aria-busy={loading}disabled={loading||!cv.trim()||prep==='specific'&&!jd.trim()}onClick={analyze}>{loading?'Reviewing your CV…':<>Review & improve my CV <ArrowRight size={18}/></>}</button></div></div></>
 }
 
 /* ─── CV ENGINE ─────────────────────────────────────────────── */
@@ -1425,6 +1477,7 @@ function CVStudio({result,initial,mode,jd,isMasterCV,onSave,onContinue,onGoHome,
  const[showTargetModal,setShowTargetModal]=useState(false);
  const[targetCompany,setTargetCompany]=useState('');
  const[targetRole,setTargetRole]=useState('');
+ const targetDialogRef=useDialogFocus(showTargetModal,()=>setShowTargetModal(false));
 
  const confirmTargetInterview=()=>{
   if(!targetRole.trim())return;
@@ -1540,7 +1593,7 @@ function CVStudio({result,initial,mode,jd,isMasterCV,onSave,onContinue,onGoHome,
   {/* JD match bar */}
   {jdMatchPct!==null&&<div className="jd-match-bar">
    <span>🎯 JD Keyword Match:</span>
-   <div className="jd-match-track"><div className="jd-match-fill" style={{width:jdMatchPct+'%',background:jdMatchPct>=70?'#22c55e':jdMatchPct>=45?'#f59e0b':'#ef4444'}}/></div>
+   <div className="jd-match-track" role="meter" aria-label="JD keyword match" aria-valuemin={0} aria-valuemax={100} aria-valuenow={jdMatchPct} aria-valuetext={`${jdMatchPct}% — ${jdMatchPct>=70?'Strong ATS match':jdMatchPct>=45?'Add more JD keywords':'Low match'}`}><div className="jd-match-fill" aria-hidden="true" style={{width:jdMatchPct+'%',background:jdMatchPct>=70?'#22c55e':jdMatchPct>=45?'#f59e0b':'#ef4444'}}/></div>
    <strong style={{color:jdMatchPct>=70?'#22c55e':jdMatchPct>=45?'#f59e0b':'#ef4444'}}>{jdMatchPct}%</strong>
    <span className="jd-match-tip">{jdMatchPct>=70?'Strong ATS match ✓':jdMatchPct>=45?'Add more JD keywords':'Low match — apply ticked suggestions'}</span>
   </div>}
@@ -1561,13 +1614,13 @@ function CVStudio({result,initial,mode,jd,isMasterCV,onSave,onContinue,onGoHome,
     <div className="suggestion-list">
      {suggestions.map(s=>(
       <label key={s.id} className={`suggestion-item ${checked.has(s.id)?'checked':''}`}>
-       <input type="checkbox" checked={checked.has(s.id)} onChange={()=>toggleCheck(s.id)}/>
+       <input type="checkbox" aria-labelledby={`sug-section-${s.id} sug-label-${s.id}`} aria-describedby={`sug-preview-${s.id}`} checked={checked.has(s.id)} onChange={()=>toggleCheck(s.id)}/>
        <div className="sug-body">
-        <span className="sug-icon">{s.icon}</span>
+        <span className="sug-icon" aria-hidden="true">{s.icon}</span>
         <div>
-         <span className="sug-section">{s.section}</span>
-         <b className="sug-label">{s.label}</b>
-         <span className="sug-preview">{s.preview}</span>
+         <span className="sug-section" id={`sug-section-${s.id}`}>{s.section}</span>
+         <b className="sug-label" id={`sug-label-${s.id}`}>{s.label}</b>
+         <span className="sug-preview" id={`sug-preview-${s.id}`}>{s.preview}</span>
         </div>
        </div>
       </label>
@@ -1578,7 +1631,7 @@ function CVStudio({result,initial,mode,jd,isMasterCV,onSave,onContinue,onGoHome,
      <button className="primary wide" onClick={applySelected}>
       <CheckCircle2 size={16}/> Apply {checked.size} improvement{checked.size!==1?'s':''} & preview
      </button>
-     <button className="ghost-sm" onClick={()=>{
+     <button type="button" className="ghost-sm" aria-expanded={showEdit} aria-controls="raw-cv-editor" onClick={()=>{
       const next=!showEdit;
       setShowEdit(next);
       if(next){
@@ -1589,19 +1642,19 @@ function CVStudio({result,initial,mode,jd,isMasterCV,onSave,onContinue,onGoHome,
      </button>
     </div>
 
-    {showEdit&&<div className="edit-panel">
+    <div className="edit-panel" id="raw-cv-editor" hidden={!showEdit}>
      <div className="label"><FileText size={15}/> Edit your CV text directly</div>
-     <textarea value={editText} onChange={e=>{setEditText(e.target.value);saveSession('gjr_cv_text',e.target.value)}} rows={14}/>
+     <textarea aria-label="Edit your CV text" value={editText} onChange={e=>{setEditText(e.target.value);saveSession('gjr_cv_text',e.target.value)}} rows={14}/>
      <button className="secondary" onClick={handleManualSave}>Re-parse & regenerate suggestions</button>
-    </div>}
+    </div>
 
     {/* AI Certifications */}
     <div className="cert-strip">
      <span>🎓 Free AI certifications to add:</span>
      <div className="course-links">
-      <a href="https://www.coursera.org/learn/google-ai-essentials" target="_blank" rel="noreferrer" className="course-chip">Google AI Essentials ↗</a>
-      <a href="https://www.deeplearning.ai/courses/ai-for-everyone/" target="_blank" rel="noreferrer" className="course-chip">DeepLearning.AI ↗</a>
-      <a href="https://www.linkedin.com/learning/" target="_blank" rel="noreferrer" className="course-chip">LinkedIn Learning ↗</a>
+      <a href="https://www.coursera.org/learn/google-ai-essentials" target="_blank" rel="noreferrer" className="course-chip" aria-label="Google AI Essentials (opens in a new tab)">Google AI Essentials <span aria-hidden="true">↗</span></a>
+      <a href="https://www.deeplearning.ai/courses/ai-for-everyone/" target="_blank" rel="noreferrer" className="course-chip" aria-label="DeepLearning.AI (opens in a new tab)">DeepLearning.AI <span aria-hidden="true">↗</span></a>
+      <a href="https://www.linkedin.com/learning/" target="_blank" rel="noreferrer" className="course-chip" aria-label="LinkedIn Learning (opens in a new tab)">LinkedIn Learning <span aria-hidden="true">↗</span></a>
      </div>
     </div>
    </div>
@@ -1653,16 +1706,16 @@ function CVStudio({result,initial,mode,jd,isMasterCV,onSave,onContinue,onGoHome,
   </div>
 
   {showTargetModal&&<div className="modal" onClick={e=>e.target===e.currentTarget&&setShowTargetModal(false)}>
-   <div className="modal-card login-card">
-    <button className="modal-x" onClick={()=>setShowTargetModal(false)}><X size={18}/></button>
+   <div className="modal-card login-card" ref={targetDialogRef} role="dialog" aria-modal="true" aria-label="Practise for a target company or role" tabIndex={-1}>
+    <button className="modal-x" aria-label="Close dialog" onClick={()=>setShowTargetModal(false)}><X size={18}/></button>
     <span className="eyebrow">CUSTOM TARGET ROLE INTERVIEW</span>
     <h2>Practise for a Target Company or Role</h2>
     <p>Specify the target company and role title (e.g. Coding Panda – Full Stack Developer or Asian Paints – Territory Sales Manager). The AI interviewer will tailor questions specifically to your CV and this target role.</p>
     <div style={{display:'flex',flexDirection:'column',gap:'12px',margin:'15px 0'}}>
-     <div><label style={{fontSize:'12px',fontWeight:700,display:'block',marginBottom:'4px'}}>Target Company / Employer (optional)</label>
-     <input type="text" className="login-input" style={{marginBottom:0}} placeholder="e.g. Coding Panda, Deloitte, Google, Asian Paints" value={targetCompany} onChange={e=>setTargetCompany(e.target.value)}/></div>
-     <div><label style={{fontSize:'12px',fontWeight:700,display:'block',marginBottom:'4px'}}>Target Role / Job Title</label>
-     <input type="text" className="login-input" style={{marginBottom:0}} placeholder="e.g. Full Stack Intern, Management Trainee" value={targetRole} onChange={e=>setTargetRole(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&targetRole.trim()){confirmTargetInterview();}}}/></div>
+     <div><label htmlFor="targetCompany" style={{fontSize:'12px',fontWeight:700,display:'block',marginBottom:'4px'}}>Target Company / Employer (optional)</label>
+     <input id="targetCompany" type="text" className="login-input" style={{marginBottom:0}} placeholder="e.g. Coding Panda, Deloitte, Google, Asian Paints" value={targetCompany} onChange={e=>setTargetCompany(e.target.value)}/></div>
+     <div><label htmlFor="targetRole" style={{fontSize:'12px',fontWeight:700,display:'block',marginBottom:'4px'}}>Target Role / Job Title</label>
+     <input id="targetRole" type="text" className="login-input" style={{marginBottom:0}} placeholder="e.g. Full Stack Intern, Management Trainee" value={targetRole} onChange={e=>setTargetRole(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&targetRole.trim()){confirmTargetInterview();}}}/></div>
     </div>
     <div style={{display:'flex',gap:'12px',justifyContent:'center'}}>
      <button className="ghost-sm" onClick={()=>setShowTargetModal(false)}>Cancel</button>
@@ -1871,16 +1924,17 @@ function VoiceInterview({cv,jd,mode,career,roleName,question,turn,maxTurns,histo
   };
  },[question,turn]);
 
+ const voiceActionable=status==='idle'||status==='permission'||status==='error';
  return <div className="interview">
   <div className="interview-header">
    <span className="q-number">QUESTION {turn} OF {maxTurns}</span>
-   <div className="interview-progress">{Array.from({length:maxTurns}).map((_,i)=><div key={i} className={`dot ${i<turn-1?'done':i===turn-1?'active':''}`}/>)}</div>
+   <div className="interview-progress" role="progressbar" aria-label="Interview progress" aria-valuemin={1} aria-valuemax={maxTurns} aria-valuenow={turn} aria-valuetext={`Question ${turn} of ${maxTurns}`}>{Array.from({length:maxTurns}).map((_,i)=><div key={i} aria-hidden="true" className={`dot ${i<turn-1?'done':i===turn-1?'active':''}`}/>)}</div>
   </div>
   <div className="question-card" aria-live="polite">
    <h2>{question}</h2>
    <p>{status==='starting'?'AI Interviewer is speaking the question aloud…':status==='thinking'?'AI is evaluating your answer…':status==='listening'?'Listening to your answer — finish speaking and it will capture automatically.':'Hands-free mode active. Question is spoken out loud.'}</p>
   </div>
-  <div className={`voice-card handsfree ${status}`} onClick={status==='idle'||status==='permission'||status==='error'?startJourney:undefined} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();startJourney()}}}>
+  <div className={`voice-card handsfree ${status}`} onClick={voiceActionable?startJourney:undefined} role="button" tabIndex={voiceActionable?0:-1} aria-disabled={voiceActionable?undefined:true} onKeyDown={e=>{if(voiceActionable&&(e.key==='Enter'||e.key===' ')){e.preventDefault();startJourney()}}}>
    <div className={`mic ${status}`}><Mic size={38}/>{(status==='listening'||status==='starting')&&<i/>}</div>
    <div className="voice-state">
     <b>{status==='starting'?'Speaking Question…':status==='listening'?'Listening to you…':status==='thinking'?'Evaluating answer…':status==='permission'?'Tap to allow microphone':'Tap to restart question'}</b>
@@ -1917,7 +1971,7 @@ function VoiceInterview({cv,jd,mode,career,roleName,question,turn,maxTurns,histo
      </button>
     ) : (
      <div style={{marginTop:'8px',padding:'16px',background:'#fff',borderRadius:'16px',border:'1px solid #e2e8f0',textAlign:'left'}}>
-      <label style={{fontSize:'12px',fontWeight:700,display:'block',marginBottom:'6px',color:'#334155'}}>
+      <label htmlFor="interviewTypedInput" style={{fontSize:'12px',fontWeight:700,display:'block',marginBottom:'6px',color:'#334155'}}>
        Type your answer (STAR method):
       </label>
       <textarea
@@ -2038,11 +2092,11 @@ function Feedback({data,answers,onSyncSpokenWins,onHome,onPractiseAgain,onImprov
    ) : null}
 
    {/* Audio Controls */}
-   {x.audioUrl&&<div className="turn-audio-player"><span className="audio-tag">🎙️ Recorded Voice Audio:</span><audio controls src={x.audioUrl} preload="none"/></div>}
+   {x.audioUrl&&<div className="turn-audio-player"><span className="audio-tag">🎙️ Recorded Voice Audio:</span><audio controls aria-label={`Recorded voice audio for question ${i+1}`} src={x.audioUrl} preload="none"/></div>}
    <div className="turn-tts-row">
-    <button type="button" className={`tts-pill ${activeAudio==='q'+i?'playing':''}`} onClick={()=>playVoice(x.question,'q'+i)}><Volume2 size={13}/> {activeAudio==='q'+i?'⏹ Stop Question':'🔊 Hear Question'}</button>
-    {x.answer&&<button type="button" className={`tts-pill ${activeAudio==='a'+i?'playing':''}`} onClick={()=>playVoice(x.answer,'a'+i)}><Volume2 size={13}/> {activeAudio==='a'+i?'⏹ Stop Answer':'🔊 Hear Your Answer'}</button>}
-    {x.evaluation?.modelAnswer&&<button type="button" className={`tts-pill model-tts-pill ${activeAudio==='m'+i?'playing':''}`} onClick={()=>playVoice(x.evaluation.modelAnswer,'m'+i)}><Volume2 size={13}/> {activeAudio==='m'+i?'⏹ Stop Model':'🌟 Hear Model STAR'}</button>}
+    <button type="button" className={`tts-pill ${activeAudio==='q'+i?'playing':''}`} aria-label={`${activeAudio==='q'+i?'Stop Question':'Hear Question'} ${i+1}`} onClick={()=>playVoice(x.question,'q'+i)}><Volume2 size={13}/> {activeAudio==='q'+i?'⏹ Stop Question':'🔊 Hear Question'}</button>
+    {x.answer&&<button type="button" className={`tts-pill ${activeAudio==='a'+i?'playing':''}`} aria-label={`${activeAudio==='a'+i?'Stop Answer':'Hear Your Answer'} ${i+1}`} onClick={()=>playVoice(x.answer,'a'+i)}><Volume2 size={13}/> {activeAudio==='a'+i?'⏹ Stop Answer':'🔊 Hear Your Answer'}</button>}
+    {x.evaluation?.modelAnswer&&<button type="button" className={`tts-pill model-tts-pill ${activeAudio==='m'+i?'playing':''}`} aria-label={`${activeAudio==='m'+i?'Stop Model':'Hear Model STAR'} ${i+1}`} onClick={()=>playVoice(x.evaluation.modelAnswer,'m'+i)}><Volume2 size={13}/> {activeAudio==='m'+i?'⏹ Stop Model':'🌟 Hear Model STAR'}</button>}
    </div>
    
    <div className="turn-section candidate-answer">
@@ -2496,11 +2550,12 @@ function CorporateReadinessView({ career, cv }) {
       <p>Master high-pressure workplace conversations with live AI executive role-plays, real-time resilience coaching, and verified 100% free university courses from Wharton, Yale, and Michigan.</p>
 
       {/* Navigation Tabs */}
-      <div className="roleplay-tabs" role="tablist">
+      <div className="roleplay-tabs" role="tablist" aria-label="Corporate readiness sections" onKeyDown={handleTabListKeyDown}>
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'roleplay'}
+          tabIndex={activeTab === 'roleplay' ? 0 : -1}
           className={`roleplay-tab-btn ${activeTab === 'roleplay' ? 'active' : ''}`}
           onClick={() => { setActiveTab('roleplay'); setTimeout(() => scrollToElement('.roleplay-tabs', { offset: 80, behavior: 'smooth' }), 50); }}
         >
@@ -2510,6 +2565,7 @@ function CorporateReadinessView({ career, cv }) {
           type="button"
           role="tab"
           aria-selected={activeTab === 'frameworks'}
+          tabIndex={activeTab === 'frameworks' ? 0 : -1}
           className={`roleplay-tab-btn ${activeTab === 'frameworks' ? 'active' : ''}`}
           onClick={() => { setActiveTab('frameworks'); setTimeout(() => scrollToElement('.roleplay-tabs', { offset: 80, behavior: 'smooth' }), 50); }}
         >
@@ -2519,6 +2575,7 @@ function CorporateReadinessView({ career, cv }) {
           type="button"
           role="tab"
           aria-selected={activeTab === 'courses'}
+          tabIndex={activeTab === 'courses' ? 0 : -1}
           className={`roleplay-tab-btn ${activeTab === 'courses' ? 'active' : ''}`}
           onClick={() => { setActiveTab('courses'); setTimeout(() => scrollToElement('.roleplay-tabs', { offset: 80, behavior: 'smooth' }), 50); }}
         >
@@ -2530,15 +2587,16 @@ function CorporateReadinessView({ career, cv }) {
       {activeTab === 'roleplay' && (
         <div>
           {/* Scenario Picker */}
-          <div className="scenario-picker">
+          <div className="scenario-picker" role="group" aria-label="Role-play scenario">
             {ROLEPLAY_SCENARIOS.map(sc => (
               <button
                 key={sc.id}
                 type="button"
+                aria-pressed={selectedScenarioId === sc.id}
                 className={`scenario-pill ${selectedScenarioId === sc.id ? 'active' : ''}`}
                 onClick={() => selectScenario(sc)}
               >
-                <span>{sc.avatar}</span>
+                <span aria-hidden="true">{sc.avatar}</span>
                 <span>{sc.name}</span>
               </button>
             ))}
@@ -2583,7 +2641,7 @@ function CorporateReadinessView({ career, cv }) {
             </div>
 
             {/* Chat Stream */}
-            <div className="chat-stream">
+            <div className="chat-stream" role="log" aria-live="polite" aria-label={`Conversation with ${scenario.persona}`}>
               {messages.map((m, idx) => (
                 <div key={idx} className={`chat-msg ${m.role === 'assistant' ? 'character' : 'candidate'}`}>
                   <div className="chat-bubble">
@@ -2609,7 +2667,7 @@ function CorporateReadinessView({ career, cv }) {
 
               {loading && (
                 <div className="chat-msg character">
-                  <div className="chat-bubble" style={{ color: '#64748b', fontStyle: 'italic' }}>
+                  <div className="chat-bubble" role="status" style={{ color: '#64748b', fontStyle: 'italic' }}>
                     {scenario.persona} is responding and analyzing your executive presence...
                   </div>
                 </div>
@@ -2706,13 +2764,14 @@ function CorporateReadinessView({ career, cv }) {
                   className={`chat-mic-btn ${isListening ? 'listening' : ''}`}
                   onClick={toggleSpeechRecognition}
                   title={isListening ? 'Stop listening' : 'Click to speak (Voice Recognition)'}
+                  aria-label="Voice input" aria-pressed={isListening}
                 >
-                  <Mic size={18} />
+                  <Mic size={18} aria-hidden="true" />
                 </button>
                 <input
                   type="text"
                   className="chat-input-box"
-                  placeholder="Type your response or click the microphone to speak..."
+                  aria-label="Type your response" placeholder="Type your response or click the microphone to speak..."
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   disabled={loading}
@@ -2833,8 +2892,9 @@ function CorporateReadinessView({ career, cv }) {
                     target="_blank"
                     rel="noreferrer"
                     className="course-link-btn"
+                    aria-label={`Start Free Course: ${c.title} (opens in a new tab)`}
                   >
-                    Start Free Course <ExternalLink size={13} />
+                    Start Free Course <ExternalLink size={13} aria-hidden="true" />
                   </a>
                 </div>
               </div>
@@ -3189,11 +3249,12 @@ function AIAtWorkView({ career, cv }) {
       <p>Master practical AI frameworks that multiply your output by 3x in research, writing, data analysis, and workflow automation. Chat live with your enterprise mentor and access verified 100% free university courses.</p>
 
       {/* Navigation Tabs */}
-      <div className="roleplay-tabs" role="tablist">
+      <div className="roleplay-tabs" role="tablist" aria-label="AI at work sections" onKeyDown={handleTabListKeyDown}>
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'chat'}
+          tabIndex={activeTab === 'chat' ? 0 : -1}
           className={`roleplay-tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
           onClick={() => { setActiveTab('chat'); setTimeout(() => scrollToElement('.roleplay-tabs', { offset: 80, behavior: 'smooth' }), 50); }}
         >
@@ -3203,6 +3264,7 @@ function AIAtWorkView({ career, cv }) {
           type="button"
           role="tab"
           aria-selected={activeTab === 'prompts'}
+          tabIndex={activeTab === 'prompts' ? 0 : -1}
           className={`roleplay-tab-btn ${activeTab === 'prompts' ? 'active' : ''}`}
           onClick={() => { setActiveTab('prompts'); setTimeout(() => scrollToElement('.roleplay-tabs', { offset: 80, behavior: 'smooth' }), 50); }}
         >
@@ -3212,6 +3274,7 @@ function AIAtWorkView({ career, cv }) {
           type="button"
           role="tab"
           aria-selected={activeTab === 'courses'}
+          tabIndex={activeTab === 'courses' ? 0 : -1}
           className={`roleplay-tab-btn ${activeTab === 'courses' ? 'active' : ''}`}
           onClick={() => { setActiveTab('courses'); setTimeout(() => scrollToElement('.roleplay-tabs', { offset: 80, behavior: 'smooth' }), 50); }}
         >
@@ -3260,7 +3323,7 @@ function AIAtWorkView({ career, cv }) {
             </div>
 
             {/* Chat Stream */}
-            <div className="chat-stream">
+            <div className="chat-stream" role="log" aria-live="polite" aria-label="Conversation with Alex Rivera">
               {messages.map((m, idx) => (
                 <div key={idx} className={`chat-msg ${m.role === 'assistant' ? 'character' : 'candidate'}`}>
                   <div className="chat-bubble" style={{ whiteSpace: 'pre-wrap' }}>
@@ -3286,7 +3349,7 @@ function AIAtWorkView({ career, cv }) {
 
               {loading && (
                 <div className="chat-msg character">
-                  <div className="chat-bubble" style={{ color: '#64748b', fontStyle: 'italic' }}>
+                  <div className="chat-bubble" role="status" style={{ color: '#64748b', fontStyle: 'italic' }}>
                     Alex Rivera is drafting workflow recommendations & prompt templates...
                   </div>
                 </div>
@@ -3378,13 +3441,14 @@ function AIAtWorkView({ career, cv }) {
                   className={`chat-mic-btn ${isListening ? 'listening' : ''}`}
                   onClick={toggleSpeechRecognition}
                   title={isListening ? 'Stop listening' : 'Click to speak (Voice Recognition)'}
+                  aria-label="Voice input" aria-pressed={isListening}
                 >
-                  <Mic size={18} />
+                  <Mic size={18} aria-hidden="true" />
                 </button>
                 <input
                   type="text"
                   className="chat-input-box"
-                  placeholder="Ask Alex Rivera about AI workflows, tools, prompts, or how to learn more..."
+                  aria-label="Ask Alex Rivera a question" placeholder="Ask Alex Rivera about AI workflows, tools, prompts, or how to learn more..."
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   disabled={loading}
@@ -3465,7 +3529,7 @@ function AIAtWorkView({ career, cv }) {
                 <h3 style={{ fontSize: '19px', fontWeight: 800, margin: '4px 0' }}>Build Your Tailored 7-Day AI Sprint</h3>
                 <p style={{ fontSize: '13px', color: '#64748b', margin: 0 }}>Generate a customized 7-day habit and workflow sprint matched to your career track.</p>
               </div>
-              <button className="primary" disabled={planLoading} onClick={runCoach} style={{ whiteSpace: 'nowrap' }}>
+              <button className="primary" aria-busy={planLoading} disabled={planLoading} onClick={runCoach} style={{ whiteSpace: 'nowrap' }}>
                 {planLoading ? 'Generating your tailored sprint…' : <>Build 7-Day AI Sprint <ArrowRight size={16} /></>}
               </button>
             </div>
@@ -3537,8 +3601,9 @@ function AIAtWorkView({ career, cv }) {
                     target="_blank"
                     rel="noreferrer"
                     className="course-link-btn"
+                    aria-label={`Start Free Course: ${c.title} (opens in a new tab)`}
                   >
-                    Start Free Course <ExternalLink size={13} />
+                    Start Free Course <ExternalLink size={13} aria-hidden="true" />
                   </a>
                 </div>
               </div>
@@ -3720,15 +3785,15 @@ function Module({id,career}){
 
    <div className="input-card">
     <div className="label"><BriefcaseBusiness size={17}/> Target Company</div>
-    <input value={company} onChange={e=>setCompany(e.target.value)} placeholder="e.g. Zomato, Flipkart, Deloitte, Asian Paints"/>
+    <input aria-label="Target company" value={company} onChange={e=>setCompany(e.target.value)} placeholder="e.g. Zomato, Flipkart, Deloitte, Asian Paints"/>
 
     <div className="label"><Target size={17}/> Real Business Problem to Solve</div>
-    <textarea value={problem} onChange={e=>setProblem(e.target.value)} placeholder="What specific user friction, operational bottleneck, or business drop-off should they solve?"/>
+    <textarea aria-label="Real business problem to solve" value={problem} onChange={e=>setProblem(e.target.value)} placeholder="What specific user friction, operational bottleneck, or business drop-off should they solve?"/>
 
     <div className="label"><Sparkles size={17}/> Your Solution Concept <span>(optional)</span></div>
-    <textarea value={idea} onChange={e=>setIdea(e.target.value)} placeholder="Your initial product idea, workflow, or architectural angle…"/>
+    <textarea aria-label="Your solution concept (optional)" value={idea} onChange={e=>setIdea(e.target.value)} placeholder="Your initial product idea, workflow, or architectural angle…"/>
 
-    <button className="primary" disabled={loading||!problem.trim()} onClick={runDemo} style={{marginTop:'8px'}}>
+    <button className="primary" aria-busy={loading} disabled={loading||!problem.trim()} onClick={runDemo} style={{marginTop:'8px'}}>
      {loading?'Engineering concept & prototype…':<>Build my interview demo <ArrowRight size={18}/></>}
     </button>
    </div>
@@ -3805,7 +3870,7 @@ class ErrorBoundary extends React.Component {
     if (this.state.hasError) {
       return (
         <div style={{minHeight:'100vh',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',padding:'24px',fontFamily:'system-ui,-apple-system,sans-serif',textAlign:'center',background:'#12182a',color:'#fff'}}>
-          <img src="/logo.svg" alt="GetJobReady" style={{width:'56px',height:'56px',marginBottom:'16px'}} />
+          <img src="/logo.svg" alt="" style={{width:'56px',height:'56px',marginBottom:'16px'}} />
           <h2 style={{fontSize:'22px',fontWeight:'800',marginBottom:'8px'}}>GetJobReady Updated</h2>
           <p style={{fontSize:'13px',color:'#94a3b8',marginBottom:'24px',maxWidth:'400px'}}>A new version of GetJobReady is live. Click below to refresh your workspace.</p>
           <button style={{padding:'12px 28px',background:'linear-gradient(135deg,#6855e8,#a78bfa)',color:'#fff',border:'none',borderRadius:'99px',fontWeight:'700',fontSize:'14px',cursor:'pointer',boxShadow:'0 8px 24px rgba(104,85,232,0.3)'}} onClick={()=>{try{localStorage.clear();sessionStorage.clear()}catch{}window.location.reload(true)}}>
