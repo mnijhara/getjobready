@@ -12,7 +12,8 @@
     "start": "node server.cjs",
     "lint": "node --check server.cjs",
     "verify": "node scripts/verify-product-safe.mjs",
-    "test:ai-router": "node scripts/ai-router-regression.mjs"
+    "test:ai-router": "node scripts/ai-router-regression.mjs",
+    "test:a11y": "node scripts/accessibility-smoke.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
